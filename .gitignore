@@ -1,0 +1,32 @@
+# ---- 编译输出 ----
+outs/
+*.class
+*.jar
+
+# ---- IDE ----
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+
+# ---- 实验运行时产物 ----
+Memo.txt
+chat_history/
+
+# ---- 日志 ----
+*.log
+
+# ---- macOS ----
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# ---- Python（run.py 运行缓存）----
+__pycache__/
+*.pyc
+
+# ---- Java 编译中间产物 ----
+*.compile.log
