@@ -24,7 +24,7 @@ public class ClientThread extends SwingWorker<List<String>, String> {
      * 构造函数
      * @param toClientSocket 客户端Socket
      * @param clientCounts 消息发送条数
-     * @param logArea 日志显示区域（可选）
+     *  @param logArea 日志显示区域（可选）
      */
     public ClientThread(Socket toClientSocket, int clientCounts) {
         this(toClientSocket, clientCounts, null);
