@@ -16,30 +16,28 @@ import java.util.List;
 public class ClientThread extends SwingWorker<List<String>, String> {
     private Socket toClientSocket;
     private int clientCounts;  // 消息发送条数
-    private DataOutputStream outStream;
-    private DataInputStream inStream;
-    private JTextArea logArea; // 日志显示区域
+    private final DataOutputStream outStream;
+    private final DataInputStream inStream;
+    private final JTextArea logArea; // 日志显示区域
 
     /**
      * 构造函数
      * @param toClientSocket 客户端Socket
      * @param clientCounts 消息发送条数
-     *  @param logArea 日志显示区域（可选）
+     * @param logArea 日志显示区域（可选）
+     * @throws IOException 当输入输出流初始化失败时抛出，由调用方决定如何处理
      */
-    public ClientThread(Socket toClientSocket, int clientCounts) {
-        this(toClientSocket, clientCounts, null);
-    }
-
-    public ClientThread(Socket toClientSocket, int clientCounts, JTextArea logArea) {
+    public ClientThread(Socket toClientSocket, int clientCounts, JTextArea logArea) throws IOException {
         this.toClientSocket = toClientSocket;
         this.clientCounts = clientCounts;
         this.logArea = logArea;
-        try {
-            this.outStream = new DataOutputStream(toClientSocket.getOutputStream());
-            this.inStream = new DataInputStream(toClientSocket.getInputStream());
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
+        // 不再吞掉 IOException：初始化失败必须让调用方感知
+        this.outStream = new DataOutputStream(toClientSocket.getOutputStream());
+        this.inStream = new DataInputStream(toClientSocket.getInputStream());
+    }
+
+    public ClientThread(Socket toClientSocket, int clientCounts) throws IOException {
+        this(toClientSocket, clientCounts, null);
     }
 
     /**
@@ -52,27 +50,42 @@ public class ClientThread extends SwingWorker<List<String>, String> {
 
         for (int i = 0; i < clientCounts; i++) {
             // 检查是否被取消
-                       if (isCancelled()) {
+            if (isCancelled()) {
                 break;
             }
 
             String message = "Message-" + i + "-" + System.currentTimeMillis();
 
-            // 向服务器发送消息
-            outStream.writeUTF(message);
-            outStream.flush();
+            try {
+                // 向服务器发送消息
+                outStream.writeUTF(message);
+                outStream.flush();
 
-            // 从服务器接收ECHO消息
-            String echo = inStream.readUTF();
+                // 从服务器接收ECHO消息
+                String echo = inStream.readUTF();
 
-            // 发布中间结果（在process()中处理）
-            publish("已发送: " + message + " | 收到: " + echo);
+                // 发布中间结果（在process()中处理）
+                publish("已发送: " + message + " | 收到: " + echo);
 
-            // 添加到最终结果列表
-            results.add(echo);
+                // 添加到最终结果列表
+                results.add(echo);
+            } catch (IOException e) {
+                // 单条消息失败不应中断整个任务：记录并终止循环。
+                // EOFException 的 getMessage() 往往为 null，这里给出可读的错误描述。
+                String reason = (e.getMessage() == null || e.getMessage().isBlank())
+                        ? e.getClass().getSimpleName()
+                        : e.getMessage();
+                publish("通信中断，已发送 " + results.size() + " 条后失败: " + reason);
+                break;
+            }
 
-            // 消息之间间隔10ms
-            Thread.sleep(10);
+            // 消息之间间隔10ms；响应取消中断
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
         }
 
         return results;

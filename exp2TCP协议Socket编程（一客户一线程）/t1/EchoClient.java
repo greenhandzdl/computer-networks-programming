@@ -114,6 +114,10 @@ public class EchoClient {
 
         try {
             socket = new Socket(server, port);
+            // 关闭前确保旧的 worker 被清理
+            if (clientThread != null) {
+                clientThread.cancel(true);
+            }
             log("连接服务器 " + server + ":" + port + " 成功");
             connectButton.setEnabled(false);
             sendButton.setEnabled(true);
@@ -145,7 +149,16 @@ public class EchoClient {
         log("开始批量发送 " + count + " 条消息...");
 
         // 创建SwingWorker任务线程，实现一客户一线程
-        ClientThread worker = new ClientThread(socket, count, logArea);
+        // 构造函数会抛出 IOException，用 try-catch 包裹
+        final ClientThread worker;
+        try {
+            worker = new ClientThread(socket, count, logArea);
+        } catch (IOException e) {
+            log("创建发送任务失败: " + e.getMessage());
+            sendButton.setEnabled(true);
+            return;
+        }
+        clientThread = worker;
 
         // 启动任务线程
         worker.execute();

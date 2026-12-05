@@ -78,8 +78,8 @@ public class EchoClientWindowsDesign {
                 return in.readUTF();
             } catch (IOException e) {
                 lastError = e.getMessage();
-                e.printStackTrace();
-                socket = null;
+                // 修复资源泄漏：通信失败时清理 socket 与流，而不是仅置 null
+                close();
                 return null;
             }
         }

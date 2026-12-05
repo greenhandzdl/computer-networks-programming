@@ -25,11 +25,11 @@ public class ClientThreadTest {
             return;
         }
 
-        try {
-            Socket socket = new Socket(server, port);
+        try (Socket socket = new Socket(server, port)) {
             System.out.println("已连接到 " + server + ":" + port);
 
             // 创建SwingWorker任务（在命令行模式下也使用SwingWorker）
+            // 构造函数现在会抛出 IOException，需显式处理
             ClientThread worker = new ClientThread(socket, count);
 
             // 启动任务
@@ -43,10 +43,10 @@ public class ClientThreadTest {
             System.out.println("任务完成！");
             System.out.println("发送消息条数: " + results.size());
             System.out.println("耗时: " + (endTime - startTime) + " ms");
-
-            socket.close();
+        } catch (IOException e) {
+            System.err.println("网络或IO异常: " + e.getMessage());
         } catch (Exception e) {
-            e.printStackTrace();
+            System.err.println("任务异常: " + e);
         }
     }
 }
