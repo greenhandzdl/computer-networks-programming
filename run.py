@@ -6,6 +6,7 @@
 import os
 import sys
 import glob
+import re
 import subprocess
 import time
 
@@ -13,6 +14,14 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 OUTS = os.path.join(ROOT, "outs")
 LOGS = os.path.join(OUTS, "logs")
 PID_FILE = os.path.join(LOGS, "bg.pids")
+
+# ---- 测试相关 ----
+LIBS = os.path.join(ROOT, "libs")
+JUNIT_JAR = os.path.join(LIBS, "junit-platform-console-standalone-1.10.2.jar")
+JUNIT_URL = ("https://repo1.maven.org/maven2/org/junit/platform/"
+             "junit-platform-console-standalone/1.10.2/"
+             "junit-platform-console-standalone-1.10.2.jar")
+TEST_OUT = os.path.join(OUTS, "test-classes")
 
 # ---- 实验目录映射（目录名已扁平化）----
 EXP_DIRS = {
@@ -51,12 +60,15 @@ JAVAC = "javac"
 
 # ============ 编译 ============
 def collect_sources(exp_root):
+    """收集实验目录下所有 tN 子目录中的 java 文件。
+    只匹配形如 t1/t2/t3 的题目目录，避免误把 test/ 目录当作主源码。
+    """
     src_files = []
     if not os.path.isdir(exp_root):
         return src_files
     for entry in sorted(os.listdir(exp_root)):
         sub = os.path.join(exp_root, entry)
-        if os.path.isdir(sub) and entry.startswith("t"):
+        if os.path.isdir(sub) and re.fullmatch(r"t\d+", entry):
             src_files.extend(sorted(glob.glob(os.path.join(sub, "*.java"))))
     return src_files
 
@@ -212,7 +224,7 @@ def show_menu():
         print("  %3d  %-6s %-20s %s" % (i + 1, exp, cls, desc))
     print("  " + "-" * 48)
     print("  选择: 多个编号用空格/逗号分隔，支持范围如 2-5，或 all 全部")
-    print("  特殊: q 退出  |  c 重新编译  |  l 查看后台进程  |  k 停止全部后台")
+    print("  特殊: q 退出  |  c 重新编译  |  t 运行测试  |  l 查看后台进程  |  k 停止全部后台")
     print("  提示: 服务器/界面程序后台运行（写日志），命令行程序前台运行")
     print("=" * 50)
 
@@ -255,6 +267,158 @@ def kill_bg():
     open(PID_FILE, "w").close()
 
 
+
+# ============ 测试 ============
+def ensure_junit():
+    """确保 JUnit standalone jar 存在，缺失则下载"""
+    if os.path.exists(JUNIT_JAR):
+        return True
+    print("未找到 JUnit standalone jar，正在下载...")
+    os.makedirs(LIBS, exist_ok=True)
+    rc = subprocess.call(["curl", "-sL", "--max-time", "180", "-o", JUNIT_JAR, JUNIT_URL])
+    if rc != 0 or not os.path.exists(JUNIT_JAR):
+        print("  下载失败，请手动下载后重试:")
+        print("  " + JUNIT_URL)
+        return False
+    print("  下载完成: " + JUNIT_JAR)
+    return True
+
+
+def compile_tests():
+    """编译所有实验目录下的 test/ 测试源码，返回 (成功数, 失败数)"""
+    test_dirs = []
+    for name, d in EXP_DIRS.items():
+        exp_root = os.path.join(ROOT, d)
+        if not os.path.isdir(exp_root):
+            continue
+        for entry in sorted(os.listdir(exp_root)):
+            sub = os.path.join(exp_root, entry)
+            if os.path.isdir(sub) and entry == "test":
+                test_dirs.append((name, sub))
+
+    if not test_dirs:
+        print("  未发现测试目录")
+        return 0, 0
+
+    os.makedirs(TEST_OUT, exist_ok=True)
+    # classpath 需要包含：JUnit jar + 各实验已编译的主类目录
+    cp_parts = []
+    if os.path.exists(JUNIT_JAR):
+        cp_parts.append(JUNIT_JAR)
+    for exp_name in EXP_DIRS:
+        d = os.path.join(OUTS, exp_name)
+        if os.path.isdir(d):
+            cp_parts.append(d)
+    junit_cp = os.pathsep.join(cp_parts)
+    ok, fail = 0, 0
+    for name, tdir in test_dirs:
+        src_files = sorted(glob.glob(os.path.join(tdir, "*.java")))
+        if not src_files:
+            continue
+        print("  - 编译测试 %-5s ... " % name, end="", flush=True)
+        out_dir = os.path.join(TEST_OUT, name)
+        os.makedirs(out_dir, exist_ok=True)
+        log_path = os.path.join(OUTS, name + ".test-compile.log")
+        with open(log_path, "w") as logf:
+            rc = subprocess.call([JAVAC, "-encoding", "UTF-8", "-cp", junit_cp, "-d", out_dir] + src_files,
+                                 stdout=logf, stderr=logf)
+        if rc == 0:
+            n = len(glob.glob(os.path.join(out_dir, "*.class")))
+            print("OK（%d 个 class）" % n)
+            ok += 1
+        else:
+            print("失败")
+            with open(log_path, "r", errors="replace") as f:
+                for ln in f.read().rstrip().splitlines():
+                    print("      " + ln)
+            fail += 1
+    return ok, fail
+
+
+def discover_test_classes():
+    """发现已编译的测试类名（顶层类，排除内部类）"""
+    classes = []
+    if not os.path.isdir(TEST_OUT):
+        return classes
+    for root, _dirs, files in os.walk(TEST_OUT):
+        for fn in files:
+            if not fn.endswith(".class"):
+                continue
+            if "$" in fn:
+                continue
+            name = fn[:-len(".class")]
+            if name.endswith("Test") or name.endswith("Tests"):
+                classes.append(name)
+    return sorted(set(classes))
+
+
+def run_tests():
+    """运行 JUnit 测试"""
+    if not ensure_junit():
+        return 1
+    if not os.path.isdir(TEST_OUT):
+        print("  测试尚未编译，请先执行测试编译")
+        return 1
+
+    test_classes = discover_test_classes()
+    if not test_classes:
+        print("  未发现测试类")
+        return 1
+
+    # 组装 classpath：测试类所在目录（TEST_OUT 的各级子目录）+ 各实验主类目录
+    # 注意：javac -d <dir> 会把类放到 <dir> 下，测试类实际位于 TEST_OUT/<exp>/，
+    # 因此必须把子目录本身加入 classpath，而不是 TEST_OUT 根目录。
+    cp_parts = []
+    for entry in sorted(os.listdir(TEST_OUT)):
+        d = os.path.join(TEST_OUT, entry)
+        if os.path.isdir(d):
+            cp_parts.append(d)
+    for name in EXP_DIRS:
+        d = os.path.join(OUTS, name)
+        if os.path.isdir(d):
+            cp_parts.append(d)
+    if not cp_parts:
+        print("  测试类路径为空")
+        return 1
+    cp = os.pathsep.join(cp_parts)
+
+    print("  运行 JUnit 测试: " + ", ".join(test_classes))
+    cmd = [JAVA, "-jar", JUNIT_JAR, "execute",
+           "--class-path", cp]
+    for tc in test_classes:
+        cmd += ["--select-class", tc]
+    cmd += ["--details=tree", "--disable-ansi-colors"]
+    return subprocess.call(cmd)
+
+
+def do_test():
+    """编译并运行全部测试"""
+    print("=" * 50)
+    print(" 测试（JUnit 5）")
+    print("=" * 50)
+
+    # 主类 class 缺失时先补编译，避免测试链接到过期/缺失的产物
+    missing = [name for name in EXP_DIRS
+               if not os.path.isdir(os.path.join(OUTS, name))]
+    if missing:
+        print("  检测到主类缺失（%s），先执行编译" % ", ".join(missing))
+        do_compile()
+
+    if not ensure_junit():
+        return
+    ok, fail = compile_tests()
+    if fail:
+        print("-" * 50)
+        print(" %d 个测试源码集编译失败，跳过运行" % fail)
+        print("=" * 50)
+        print()
+        return
+    print("-" * 50)
+    run_tests()
+    print("=" * 50)
+    print()
+
+
 # ============ 主流程 ============
 def main():
     argv = sys.argv[1:]
@@ -269,6 +433,18 @@ def main():
         os.makedirs(LOGS, exist_ok=True)
         if not os.path.exists(PID_FILE):
             open(PID_FILE, "w").close()
+
+    # 测试模式：必须在主源码编译之后执行，
+    # 否则测试会链接到过期的 class 文件，导致编译或行为异常
+    if argv and argv[0] in ("-t", "--test"):
+        argv = argv[1:]
+        if argv:
+            run_selection(" ".join(argv))
+            print()
+            list_bg()
+            return
+        do_test()
+        return
 
     if argv:
         run_selection(" ".join(argv))
@@ -287,6 +463,8 @@ def main():
             break
         elif sel.lower() == "c":
             do_compile()
+        elif sel.lower() == "t":
+            do_test()
         elif sel.lower() == "l":
             list_bg()
         elif sel.lower() == "k":
