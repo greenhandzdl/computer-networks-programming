@@ -34,3 +34,6 @@ __pycache__/
 
 # ---- Java 编译中间产物 ----
 *.compile.log
+
+# ---- 测试依赖（JUnit standalone jar，本地下载不入库）----
+libs/
