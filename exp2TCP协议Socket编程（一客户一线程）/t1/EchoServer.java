@@ -6,21 +6,23 @@ import java.net.*;
  * Echo服务器 - 一客户一线程模型
  * 每个客户端连接由一个独立的线程处理
  */
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+
 public class EchoServer {
     private static final int PORT = 8888;
+
+    // 创建一个为每个任务分配一个新虚拟线程的 ExecutorService
+    private static final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public static void main(String[] args) {
         try (ServerSocket serverSocket = new ServerSocket(PORT)) {
             System.out.println("Echo服务器启动，监听端口 " + PORT);
 
             while (true) {
-                // 监听用户连接
                 Socket clientSocket = serverSocket.accept();
-                System.out.println("客户端连接: " + clientSocket.getInetAddress() + ":" + clientSocket.getPort());
-
-                // 为每个客户端创建一个线程
-                ClientHandler handler = new ClientHandler(clientSocket);
-                handler.start();
+                // 提交给虚拟线程池执行
+                executor.submit(new ClientHandler(clientSocket));
             }
         } catch (IOException e) {
             e.printStackTrace();
@@ -32,7 +34,7 @@ public class EchoServer {
  * 客户端处理线程 - 每个连接对应一个线程
  */
 class ClientHandler extends Thread {
-    private Socket clientSocket;
+    private final Socket clientSocket;
 
     public ClientHandler(Socket socket) {
         this.clientSocket = socket;
