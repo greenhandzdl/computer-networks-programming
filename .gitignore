@@ -12,6 +12,10 @@ outs/
 .classpath
 .factorypath
 
+# ---- NetBeans Matisse GUI 设计器缓存 ----
+output/
+nbproject/
+
 # ---- 实验运行时产物 ----
 Memo.txt
 chat_history/
