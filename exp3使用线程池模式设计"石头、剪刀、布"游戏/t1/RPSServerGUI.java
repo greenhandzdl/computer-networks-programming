@@ -2,13 +2,10 @@ import javax.swing.*;
 import java.awt.*;
 import java.io.*;
 import java.net.*;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * 实验三：使用线程池模式设计"石头、剪刀、布"游戏
- * 带界面的服务器端 - 可视化观察线程池的工作情况
- */
 public class RPSServerGUI {
     private JFrame frame;
     private JTextField portField;
@@ -26,6 +23,8 @@ public class RPSServerGUI {
 
     private final AtomicInteger activeClients = new AtomicInteger(0);
     private final AtomicInteger totalClients = new AtomicInteger(0);
+
+    private final Set<Socket> clientSockets = ConcurrentHashMap.newKeySet();
 
     public RPSServerGUI() {
         initializeUI();
@@ -108,6 +107,7 @@ public class RPSServerGUI {
                 while (running) {
                     try {
                         Socket clientSocket = serverSocket.accept();
+                        clientSockets.add(clientSocket); // 核心修复：立即登记，防止排队任务漏关
                         log("新客户端连接: " + clientSocket.getInetAddress() + ":" + clientSocket.getPort());
                         totalClients.incrementAndGet();
                         activeClients.incrementAndGet();
@@ -133,16 +133,36 @@ public class RPSServerGUI {
     private void stopServer() {
         running = false;
 
+        // 1. 关监听 socket
         try {
-            if (serverSocket != null && !serverSocket.isClosed()) {
-                serverSocket.close();
-            }
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
+            if (serverSocket != null && !serverSocket.isClosed()) serverSocket.close();
+        } catch (IOException ignored) {}
 
-        if (threadPool != null && !threadPool.isShutdown()) {
+        // 2. 拒收新任务
+        threadPool.shutdown();
+
+        // 3. 广播关机通知并关闭所有客户端 socket
+        for (Socket s : clientSockets) {
+            try {
+                synchronized (s) {
+                    DataOutputStream out = new DataOutputStream(s.getOutputStream());
+                    out.writeInt(GameProtocol.MSG_TYPE_SERVER_SHUTDOWN); // 注意：这里发 SHUTDOWN
+                    out.writeUTF("服务器正在关闭，连接即将断开");
+                    out.flush();
+                }
+            } catch (IOException ignored) {}
+            try { s.close(); } catch (IOException ignored) {}
+        }
+        clientSockets.clear();
+
+        // 4. 收尾
+        try {
+            if (!threadPool.awaitTermination(2, TimeUnit.SECONDS)) {
+                threadPool.shutdownNow();
+            }
+        } catch (InterruptedException e) {
             threadPool.shutdownNow();
+            Thread.currentThread().interrupt();
         }
 
         statusLabel.setText("服务器状态: 已停止");
@@ -150,7 +170,6 @@ public class RPSServerGUI {
         stopButton.setEnabled(false);
         portField.setEnabled(true);
         poolSizeField.setEnabled(true);
-
         log("服务器已停止");
     }
 
@@ -168,11 +187,8 @@ public class RPSServerGUI {
         });
     }
 
-    /**
-     * 客户端任务 - 在ThreadPool中执行
-     */
     private class ClientTask implements Runnable {
-        private Socket clientSocket;
+        private final Socket clientSocket;
 
         public ClientTask(Socket socket) {
             this.clientSocket = socket;
@@ -188,35 +204,101 @@ public class RPSServerGUI {
                     DataInputStream in = new DataInputStream(clientSocket.getInputStream());
                     DataOutputStream out = new DataOutputStream(clientSocket.getOutputStream())
             ) {
-                int msgType = in.readInt();
-                if (msgType == GameProtocol.MSG_TYPE_CHOICE) {
-                    int clientChoice = in.readInt();
-
-                    if (!GameProtocol.isValidChoice(clientChoice)) {
-                        out.writeInt(GameProtocol.MSG_TYPE_ERROR);
-                        out.writeUTF("无效的选择");
-                        return;
+                while (true) {
+                    int msgType;
+                    try {
+                        msgType = in.readInt();
+                    } catch (EOFException e) {
+                        log(threadName + " 客户端 " + clientAddr + " 意外断开连接 (EOF)");
+                        break;
+                    } catch (IOException e) {
+                        if (!clientSocket.isClosed()) {
+                            log(threadName + " 读取消息类型时发生IO异常: " + e.getMessage());
+                        }
+                        break;
                     }
 
-                    int serverChoice = GameLogic.getServerChoice();
-                    int result = GameLogic.calculateResult(clientChoice, serverChoice);
+                    if (msgType == GameProtocol.MSG_TYPE_LEAVE) {
+                        log(threadName + " 客户端 " + clientAddr + " 正常请求退出");
+                        break;
+                    }
 
-                    out.writeInt(GameProtocol.MSG_TYPE_RESULT);
-                    out.writeInt(serverChoice);
-                    out.writeInt(result);
-                    String description = GameLogic.getResultDescription(clientChoice, serverChoice, result);
-                    out.writeUTF(description);
-                    out.flush();
+                    switch (msgType) {
+                        case GameProtocol.MSG_TYPE_JOIN -> {
+                            log(threadName + " 客户端 " + clientAddr + " 加入游戏");
+                        }
+                        case GameProtocol.MSG_TYPE_CHOICE -> {
+                            try {
+                                int clientChoice = in.readInt();
 
-                    log(threadName + " 处理结果: " + description);
+                                if (!GameProtocol.isValidChoice(clientChoice)) {
+                                    synchronized (clientSocket) {
+                                        out.writeInt(GameProtocol.MSG_TYPE_ERROR);
+                                        out.writeUTF("无效的选择");
+                                        out.flush();
+                                    }
+                                    break;
+                                }
+
+                                int serverChoice = GameLogic.getServerChoice();
+                                int result = GameLogic.calculateResult(clientChoice, serverChoice);
+                                String description = GameLogic.getResultDescription(clientChoice, serverChoice, result);
+
+                                // 核心修复：整帧加锁，防止与 stopServer() 里的广播线程交错写流
+                                synchronized (clientSocket) {
+                                    out.writeInt(GameProtocol.MSG_TYPE_RESULT);
+                                    out.writeInt(serverChoice);
+                                    out.writeInt(result);
+                                    out.writeUTF(description);
+                                    out.flush();
+                                }
+                                log(threadName + " 处理结果: " + description);
+
+                            } catch (EOFException e) {
+                                log(threadName + " 读取客户端出拳选择时，连接意外断开");
+                                break;
+                            } catch (IOException e) {
+                                log(threadName + " 处理出拳选择时发生IO异常: " + e.getMessage());
+                                try {
+                                    synchronized (clientSocket) {
+                                        out.writeInt(GameProtocol.MSG_TYPE_ERROR);
+                                        out.writeUTF("服务器处理出拳时发生网络错误");
+                                        out.flush();
+                                    }
+                                } catch (IOException ignored) {}
+                            } catch (Exception e) {
+                                log(threadName + " 处理出拳选择时发生内部错误: " + e.getMessage());
+                                try {
+                                    synchronized (clientSocket) {
+                                        out.writeInt(GameProtocol.MSG_TYPE_ERROR);
+                                        out.writeUTF("服务器内部计算错误");
+                                        out.flush();
+                                    }
+                                } catch (IOException ignored) {}
+                            }
+                        }
+                        default -> {
+                            log(threadName + " 收到未知的消息类型: " + msgType + " (来自 " + clientAddr + ")");
+                            try {
+                                synchronized (clientSocket) {
+                                    out.writeInt(GameProtocol.MSG_TYPE_ERROR);
+                                    out.writeUTF("未知的消息类型");
+                                    out.flush();
+                                }
+                            } catch (IOException ignored) {}
+                        }
+                    }
                 }
-            } catch (IOException e) {
-                log(threadName + " 处理客户端 " + clientAddr + " 异常: " + e.getMessage());
+            } catch (Exception e) {
+                log(threadName + " 处理客户端 " + clientAddr + " 发生严重异常: " + e.getMessage());
             } finally {
+                clientSockets.remove(clientSocket); // 注销放在 finally 最前面
                 try {
-                    clientSocket.close();
+                    if (clientSocket != null && !clientSocket.isClosed()) {
+                        clientSocket.close();
+                    }
                 } catch (IOException e) {
-                    e.printStackTrace();
+                    log(threadName + " 关闭 Socket 时发生异常: " + e.getMessage());
                 }
                 activeClients.decrementAndGet();
                 updatePoolStatus();
@@ -226,8 +308,6 @@ public class RPSServerGUI {
     }
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> {
-            new RPSServerGUI();
-        });
+        SwingUtilities.invokeLater(() -> new RPSServerGUI());
     }
 }

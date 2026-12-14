@@ -1,9 +1,6 @@
 import java.io.Serializable;
 
-/**
- * 实验三：使用线程池模式设计"石头、剪刀、布"游戏
- * 游戏协议类 - 定义游戏常量、消息类型和通信协议
- */
+
 public class GameProtocol implements Serializable {
     private static final long serialVersionUID = 1L;
 
@@ -20,9 +17,11 @@ public class GameProtocol implements Serializable {
     // 消息类型常量
     public static final int MSG_TYPE_CHOICE = 1;    // 客户端发送选择
     public static final int MSG_TYPE_RESULT = 2;    // 服务器返回结果
-    public static final int MSG_TYPE_JOIN = 3;      // 客户端加入
+    public static final int MSG_TYPE_JOIN = 3;      // 客户端加入，线程池接收会自动使用
     public static final int MSG_TYPE_LEAVE = 4;     // 客户端离开
-    public static final int MSG_TYPE_ERROR = 5;     // 错误消息
+    public static final int MSG_TYPE_SERVER_SHUTDOWN = 5; // 服务端离开
+    public static final int MSG_TYPE_ERROR = 6;
+    // 错误消息
 
     /**
      * 将选择转换为字符串

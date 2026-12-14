@@ -2,18 +2,8 @@ import java.io.*;
 import java.net.*;
 import java.util.concurrent.*;
 
-/**
- * 实验三：使用线程池模式设计"石头、剪刀、布"游戏
- * 服务器端程序 - 使用线程池管理客户端连接
- *
- * 线程池工作原理：
- * 1. 预先创建固定大小的线程池
- * 2. 接受客户端连接
- * 3. 将客户端请求提交到线程池执行（超过池大小时排队等候）
- * 4. 根据游戏协议计算游戏结果
- * 5. 返回结果给客户端
- */
-public class RPSServer {
+
+public class RPSServer_ignored {
     private static final int PORT = 9999;
     private static final int POOL_SIZE = 10; // 线程池大小
 
@@ -21,10 +11,9 @@ public class RPSServer {
     private ExecutorService threadPool;
     private volatile boolean running;
 
-    public RPSServer() {
+    public RPSServer_ignored() {
         try {
             serverSocket = new ServerSocket(PORT);
-            // 创建固定大小的线程池
             threadPool = Executors.newFixedThreadPool(POOL_SIZE);
             running = true;
             System.out.println("RPS服务器启动，端口: " + PORT);
@@ -34,18 +23,14 @@ public class RPSServer {
         }
     }
 
-    /**
-     * 启动服务器 - 接受客户端连接并提交到线程池
-     */
+
     public void start() {
         try {
             while (running) {
-                // 接受客户端连接
                 Socket clientSocket = serverSocket.accept();
                 System.out.println("客户端连接: " + clientSocket.getInetAddress()
                         + ":" + clientSocket.getPort());
 
-                // 创建任务并提交到线程池（线程池满则排队）
                 ClientTask task = new ClientTask(clientSocket);
                 threadPool.execute(task);
             }
@@ -58,9 +43,7 @@ public class RPSServer {
         }
     }
 
-    /**
-     * 关闭服务器
-     */
+
     public void shutdown() {
         running = false;
         if (threadPool != null && !threadPool.isShutdown()) {
@@ -83,10 +66,7 @@ public class RPSServer {
         System.out.println("服务器已关闭");
     }
 
-    /**
-     * 客户端任务类 - 在ThreadPool中执行
-     * 处理客户端的游戏请求，计算游戏结果并返回
-     */
+
     private static class ClientTask implements Runnable {
         private Socket clientSocket;
 
@@ -144,9 +124,8 @@ public class RPSServer {
     }
 
     public static void main(String[] args) {
-        RPSServer server = new RPSServer();
+        RPSServer_ignored server = new RPSServer_ignored();
 
-        // 添加关闭钩子
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             System.out.println("\n正在关闭服务器...");
             server.shutdown();

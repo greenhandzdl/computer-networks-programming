@@ -42,7 +42,7 @@ TARGETS = [
     ("exp2", "EchoServer",      "server",     "",                "实验二 一客户一线程Echo服务器（8888）"),
     ("exp2", "EchoClient",      "client-gui", "",                "实验二 带界面批量发送客户端（SwingWorker）"),
     ("exp2", "ClientThreadTest","test",       "localhost 8888 100", "实验二 命令行批量压测"),
-    ("exp3", "RPSServer",       "server",     "",                "实验三 线程池RPS服务器（9999）"),
+    ("exp3", "RPSServer_ignored",       "server",     "",                "实验三 线程池RPS服务器（9999）"),
     ("exp3", "RPSServerGUI",    "server-gui", "",                "实验三 线程池RPS服务器（图形界面）"),
     ("exp3", "RPSClient",       "client-gui", "",                "实验三 RPS客户端（图形界面）"),
     ("exp4", "ChatServer",      "server",     "9877",            "实验四 UDP聊天服务器"),

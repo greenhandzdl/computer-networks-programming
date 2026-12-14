@@ -1,21 +1,9 @@
 import javax.swing.*;
 import java.awt.*;
-import java.awt.event.*;
 import java.io.*;
 import java.net.*;
 
-/**
- * 实验三：使用线程池模式设计"石头、剪刀、布"游戏
- * 客户端程序 - 带图形界面
- *
- * 功能：
- * 1. 创建客户端Socket，连接服务器端主机和端口
- * 2. 发送客户端选择给服务器
- * 3. 接收服务器处理并返回结果
- * 4. 显示游戏结果
- */
 public class RPSClient {
-    // 界面组件
     private JFrame frame;
     private JTextField serverField;
     private JTextField portField;
@@ -28,34 +16,27 @@ public class RPSClient {
     private JLabel statusLabel;
     private JLabel scoreLabel;
 
-    // 网络组件
     private Socket socket;
     private DataOutputStream outStream;
     private DataInputStream inStream;
 
-    // 计分
-    private int winCount = 0;
-    private int loseCount = 0;
-    private int drawCount = 0;
+    private volatile int winCount = 0;
+    private volatile int loseCount = 0;
+    private volatile int drawCount = 0;
 
     public RPSClient() {
         initializeUI();
     }
 
-    /**
-     * 初始化界面
-     */
     private void initializeUI() {
         frame = new JFrame("石头剪刀布 - 线程池版");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setSize(500, 450);
         frame.setLocationRelativeTo(null);
 
-        // 主面板
         JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
         mainPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        // 顶部连接面板
         JPanel connectPanel = new JPanel(new GridLayout(2, 4, 5, 5));
         connectPanel.add(new JLabel("服务器地址:"));
         serverField = new JTextField("localhost", 10);
@@ -76,7 +57,6 @@ public class RPSClient {
         topPanel.add(connectPanel, BorderLayout.NORTH);
         topPanel.add(buttonPanel, BorderLayout.SOUTH);
 
-        // 中间游戏按钮面板
         JPanel gamePanel = new JPanel(new GridLayout(1, 3, 10, 10));
         gamePanel.setBorder(BorderFactory.createTitledBorder("出拳选择"));
 
@@ -96,19 +76,16 @@ public class RPSClient {
         gamePanel.add(scissorsButton);
         gamePanel.add(paperButton);
 
-        // 状态标签
         statusLabel = new JLabel("未连接", SwingConstants.CENTER);
         statusLabel.setFont(new Font("微软雅黑", Font.PLAIN, 14));
         scoreLabel = new JLabel("胜: 0  负: 0  平: 0", SwingConstants.CENTER);
         scoreLabel.setFont(new Font("微软雅黑", Font.PLAIN, 14));
 
-        // 底部日志区域
         logArea = new JTextArea(10, 40);
         logArea.setEditable(false);
         logArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
         JScrollPane scrollPane = new JScrollPane(logArea);
 
-        // 布局
         mainPanel.add(topPanel, BorderLayout.NORTH);
         mainPanel.add(gamePanel, BorderLayout.CENTER);
 
@@ -120,7 +97,6 @@ public class RPSClient {
 
         frame.add(mainPanel);
 
-        // 事件监听
         connectButton.addActionListener(e -> connectToServer());
         disconnectButton.addActionListener(e -> disconnectFromServer());
 
@@ -131,9 +107,6 @@ public class RPSClient {
         frame.setVisible(true);
     }
 
-    /**
-     * 连接服务器
-     */
     private void connectToServer() {
         String server = serverField.getText().trim();
         int port;
@@ -149,6 +122,11 @@ public class RPSClient {
             outStream = new DataOutputStream(socket.getOutputStream());
             inStream = new DataInputStream(socket.getInputStream());
 
+            outStream.writeInt(GameProtocol.MSG_TYPE_JOIN);
+            outStream.flush();
+
+            startReaderThread();
+
             log("连接服务器 " + server + ":" + port + " 成功");
             statusLabel.setText("已连接: " + server + ":" + port);
 
@@ -163,23 +141,72 @@ public class RPSClient {
         }
     }
 
-    /**
-     * 断开连接
-     */
-    private void disconnectFromServer() {
-        try {
-            if (socket != null && !socket.isClosed()) {
-                socket.close();
+    private void startReaderThread() {
+        final Socket s = socket;
+        final DataInputStream in = inStream;
+
+        Thread reader = new Thread(() -> {
+            try {
+                while (true) {
+                    int msgType = in.readInt(); // 没消息时阻塞在这里，不耗 CPU
+                    switch (msgType) {
+                        case GameProtocol.MSG_TYPE_RESULT -> {
+                            int serverChoice = in.readInt();
+                            int result = in.readInt();
+                            String description = in.readUTF();
+                            log(description);
+                            SwingUtilities.invokeLater(() -> updateScore(result));
+                        }
+                        case GameProtocol.MSG_TYPE_ERROR ->
+                                log("服务器错误: " + in.readUTF());
+                        case GameProtocol.MSG_TYPE_SERVER_SHUTDOWN -> {
+                            log("服务器通知: " + in.readUTF());
+                            SwingUtilities.invokeLater(() -> {
+                                if (socket == s) cleanupAndResetUI(false);
+                            });
+                            return; // 收到关机通知，接收线程退出
+                        }
+                        default -> log("收到未知消息类型: " + msgType);
+                    }
+                }
+            } catch (EOFException e) {
+                log("服务器已断开连接");
+                SwingUtilities.invokeLater(() -> { if (socket == s) cleanupAndResetUI(false); });
+            } catch (IOException e) {
+                // isClosed() 只反映"本地是否调过 close()"：
+                // 本地主动断开 -> s 已关闭 -> 安静退出；远端异常 -> s 还开着 -> 报告并清理
+                if (!s.isClosed()) {
+                    log("接收消息异常: " + e.getMessage());
+                    SwingUtilities.invokeLater(() -> { if (socket == s) cleanupAndResetUI(false); });
+                }
             }
-        } catch (IOException e) {
-            e.printStackTrace();
+        }, "server-reader");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    private void disconnectFromServer() {
+        if (socket != null && !socket.isClosed()) {
+            try {
+                outStream.writeInt(GameProtocol.MSG_TYPE_LEAVE);
+                outStream.flush();
+            } catch (IOException ignored) {}
         }
+        cleanupAndResetUI(true);
+    }
+
+    private void cleanupAndResetUI(boolean userInitiated) {
+        try {
+            if (socket != null && !socket.isClosed()) socket.close(); // 这行同时唤醒阻塞中的接收线程
+        } catch (IOException ignored) {}
 
         socket = null;
         outStream = null;
         inStream = null;
 
-        log("已断开连接");
+        if (userInitiated) {
+            log("已断开连接");
+        }
         statusLabel.setText("未连接");
 
         connectButton.setEnabled(true);
@@ -189,63 +216,31 @@ public class RPSClient {
         paperButton.setEnabled(false);
     }
 
-    /**
-     * 发送选择给服务器
-     */
     private void sendChoice(int choice) {
         if (socket == null || socket.isClosed()) {
             log("请先连接到服务器！");
             return;
         }
-
         try {
-            // 发送选择
             outStream.writeInt(GameProtocol.MSG_TYPE_CHOICE);
             outStream.writeInt(choice);
             outStream.flush();
-
             log("已选择: " + GameProtocol.choiceToString(choice) + "，等待服务器响应...");
-
-            // 接收服务器响应
-            int msgType = inStream.readInt();
-            if (msgType == GameProtocol.MSG_TYPE_RESULT) {
-                int serverChoice = inStream.readInt();
-                int result = inStream.readInt();
-                String description = inStream.readUTF();
-
-                log(description);
-                updateScore(result);
-            } else if (msgType == GameProtocol.MSG_TYPE_ERROR) {
-                String errorMsg = inStream.readUTF();
-                log("服务器错误: " + errorMsg);
-            }
         } catch (IOException e) {
-            log("通信异常: " + e.getMessage());
-            disconnectFromServer();
+            log("发送失败: " + e.getMessage());
+            cleanupAndResetUI(false);
         }
     }
 
-    /**
-     * 更新计分
-     */
     private void updateScore(int result) {
         switch (result) {
-            case GameProtocol.WIN:
-                winCount++;
-                break;
-            case GameProtocol.LOSE:
-                loseCount++;
-                break;
-            case GameProtocol.DRAW:
-                drawCount++;
-                break;
+            case GameProtocol.WIN: winCount++; break;
+            case GameProtocol.LOSE: loseCount++; break;
+            case GameProtocol.DRAW: drawCount++; break;
         }
         scoreLabel.setText(String.format("胜: %d  负: %d  平: %d", winCount, loseCount, drawCount));
     }
 
-    /**
-     * 在日志区域追加信息
-     */
     private void log(String message) {
         SwingUtilities.invokeLater(() -> {
             logArea.append(message + "\n");
@@ -254,8 +249,6 @@ public class RPSClient {
     }
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> {
-            new RPSClient();
-        });
+        SwingUtilities.invokeLater(() -> new RPSClient());
     }
 }

@@ -11,7 +11,7 @@
 |------|------|
 | GameProtocol.java | 游戏协议常量（石头/剪刀/布、胜负结果、消息类型） |
 | GameLogic.java | 游戏规则计算（石头赢剪刀、剪刀赢布、布赢石头） |
-| RPSServer.java | 命令行服务器，使用 Executors.newFixedThreadPool |
+| RPSServer_ignored.java | 命令行服务器，使用 Executors.newFixedThreadPool |
 | RPSServerGUI.java | 图形界面服务器，可配置端口与线程池大小，实时观察线程调度 |
 | RPSClient.java | 图形界面客户端，按钮出拳、显示结果与比分 |
 
@@ -55,7 +55,7 @@ ExecutorService pool = new ThreadPoolExecutor(
 javac *.java
 
 # 命令行服务器
-java RPSServer
+java RPSServer_ignored
 
 # 或图形界面服务器
 java RPSServerGUI
