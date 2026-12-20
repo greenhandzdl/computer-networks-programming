@@ -42,10 +42,10 @@ public class ChatClient {
     public interface MessageListener {
         /** 收到聊天消息（群聊/私聊/聊天室消息） */
         void onMessage(ChatMessage msg);
-        /** 收到系统/状态文本 */
-        void onSystem(String text);
-        /** 收到在线用户列表（用于填充私聊下拉框等） */
+        /** 收到在线用户列表（用于更新联系人列表等） */
         default void onUserList(List<String> users) {}
+        /** 收到控制/系统消息（聊天室管理结果、系统通知、历史查询结果、登录状态等），携带完整消息便于 GUI 路由与刷新列表 */
+        default void onControl(ChatMessage msg) {}
     }
 
     public ChatClient(String serverHost, int serverPort, String username) {
@@ -165,48 +165,59 @@ public class ChatClient {
      * 处理收到的消息
      */
     private void handleIncoming(ChatMessage msg) {
-        switch (msg.getCommand()) {
+        String cmd = msg.getCommand();
+        if (listener != null) {
+            // GUI 模式：按类型分发给监听器
+            if (cmd == null) {
+                return;
+            }
+            switch (cmd) {
+                case ChatMessage.CMD_PUBLIC:
+                case ChatMessage.CMD_PRIVATE:
+                case ChatMessage.CMD_ROOM_MSG:
+                    listener.onMessage(msg);
+                    return;
+                case ChatMessage.CMD_USERLIST:
+                    listener.onUserList(parseUserList(msg.getContent()));
+                    return;
+                default:
+                    if (ChatMessage.CMD_ROOM_OK.equals(cmd)) {
+                        syncJoinedRoomsFromMessage(msg);
+                    }
+                    listener.onControl(msg);
+                    return;
+            }
+        }
+        // 命令行模式（无监听器）：直接打印
+        if (cmd == null) {
+            return;
+        }
+        switch (cmd) {
             case ChatMessage.CMD_PUBLIC:
             case ChatMessage.CMD_PRIVATE:
             case ChatMessage.CMD_ROOM_MSG:
-                if (listener != null) listener.onMessage(msg);
-                else System.out.println(formatChat(msg));
+                System.out.println(formatChat(msg));
                 break;
-
             case ChatMessage.CMD_USERLIST:
-                // 内容为逗号分隔的用户名列表
                 List<String> users = parseUserList(msg.getContent());
-                if (listener != null) listener.onUserList(users);
-                String display = "在线用户: " + (users.isEmpty() ? "无" : String.join(", ", users));
-                if (listener != null) listener.onSystem(display);
-                else System.out.println("[系统] " + display);
+                System.out.println("[系统] 在线用户: " + (users.isEmpty() ? "无" : String.join(", ", users)));
                 break;
-
             case ChatMessage.CMD_ROOM_OK:
+                syncJoinedRoomsFromMessage(msg);
+                System.out.println("[系统] " + msg.getContent());
+                break;
             case ChatMessage.CMD_ROOM_FAIL:
             case ChatMessage.CMD_ROOM_LIST:
             case ChatMessage.CMD_SYSTEM:
-                // 聊天室操作成功后同步本地缓存
-                if (ChatMessage.CMD_ROOM_OK.equals(msg.getCommand())) {
-                    syncJoinedRoomsFromMessage(msg);
-                }
-                if (listener != null) listener.onSystem(msg.getContent());
-                else System.out.println("[系统] " + msg.getContent());
-                break;
-
-            case ChatMessage.CMD_HISTORY:
-                String title = "===== 历史记录 =====\n";
-                if (listener != null) listener.onSystem(title + msg.getContent());
-                else System.out.println(title + msg.getContent());
-                break;
-
             case ChatMessage.CMD_LOGIN_OK:
             case ChatMessage.CMD_LOGOUT:
             case ChatMessage.CMD_LOGIN_FAIL:
-                if (listener != null) listener.onSystem(msg.getContent());
-                else System.out.println("[系统] " + msg.getContent());
+                System.out.println("[系统] " + msg.getContent());
                 break;
-
+            case ChatMessage.CMD_HISTORY:
+                System.out.println("===== 历史记录 =====");
+                System.out.println(msg.getContent());
+                break;
             default:
                 break;
         }
@@ -423,8 +434,12 @@ public class ChatClient {
     }
 
     private void emit(String text) {
-        if (listener != null) listener.onSystem(text);
-        else System.out.println("[提示] " + text);
+        if (listener != null) {
+            // 本地提示包装为系统消息，交由 GUI 的 onControl 显示在当前会话
+            listener.onControl(new ChatMessage(ChatMessage.CMD_SYSTEM, "系统", null, text));
+        } else {
+            System.out.println("[提示] " + text);
+        }
     }
 
     // ============ 主程序入口：纯命令行交互 ============

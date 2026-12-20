@@ -332,18 +332,16 @@ public class ChatServer {
      * 查询聊天室列表
      */
     private ChatMessage handleRoomList(ChatMessage msg, SocketAddress from) {
+        // 返回逗号分隔的房间名列表，便于客户端（GUI 侧栏）解析；空时返回空串
         List<ChatRoomManager.ChatRoom> rooms = roomManager.listRooms();
         if (rooms.isEmpty()) {
-            return new ChatMessage(ChatMessage.CMD_ROOM_LIST, "server", msg.getSender(), "（暂无聊天室）");
+            return new ChatMessage(ChatMessage.CMD_ROOM_LIST, "server", msg.getSender(), "");
         }
-        StringBuilder sb = new StringBuilder();
+        List<String> names = new ArrayList<>();
         for (ChatRoomManager.ChatRoom room : rooms) {
-            if (sb.length() > 0) sb.append(" | ");
-            sb.append(room.getRoomName())
-              .append("（房主: ").append(room.getOwner())
-              .append("，成员: ").append(room.size()).append(" 人）");
+            names.add(room.getRoomName());
         }
-        return new ChatMessage(ChatMessage.CMD_ROOM_LIST, "server", msg.getSender(), sb.toString());
+        return new ChatMessage(ChatMessage.CMD_ROOM_LIST, "server", msg.getSender(), String.join(", ", names));
     }
 
     /**
