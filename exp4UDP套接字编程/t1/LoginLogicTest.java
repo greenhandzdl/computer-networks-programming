@@ -14,7 +14,7 @@ public class LoginLogicTest {
         Thread st = new Thread(server::start);
         st.setDaemon(true);
         st.start();
-        Thread.sleep(600);
+        server.awaitStarted(5000); // 确定性等待服务器就绪，避免固定 sleep 的竞态
 
         ChatClient ok = new ChatClient("localhost", 19911, "login_ok_user");
         long t0 = System.currentTimeMillis();
