@@ -33,7 +33,7 @@ public class ConcurrencyTest {
 
     /** 测试0：序列化往返（验证 try-with-resources 关闭流后数据仍完整） */
     private static void testSerializationRoundTrip() throws Exception {
-        ChatMessage original = new ChatMessage(ChatMessage.CMD_PUBLIC, "alice", "ALL", "你好🎉测试");
+        ChatMessage original = new ChatMessage(ChatMessage.Command.PUBLIC, "alice", "ALL", "你好🎉测试");
         java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
         try (java.io.ObjectOutputStream oos = new java.io.ObjectOutputStream(bos)) {
             oos.writeObject(original);

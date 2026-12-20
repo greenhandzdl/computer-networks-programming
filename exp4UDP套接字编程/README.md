@@ -15,7 +15,8 @@
 
 | 文件 | 说明 |
 |------|------|
-| ChatMessage.java | 聊天消息协议对象，实现 Serializable，用于 UDP 报文传输；含全部命令常量 |
+| ChatMessage.java | 聊天消息协议对象，实现 Serializable，用于 UDP 报文传输；命令类型用嵌套枚举 Command（取代原 CMD_* 字符串常量，类型安全） |
+| Translate.java | 序列化工具类：toBytes/fromBytes 静态方法，抽取自 ChatServer/ChatClient 中重复的对象序列化代码（参考 QQ 示例项目 util.Translate 的设计） |
 | UserManager.java | 用户管理器：注册、登录（身份验证）、注销、在线列表 |
 | ChatRoomManager.java | 聊天室管理器：建立、删除、加入、退出房间、注销时批量退出 |
 | ChatHistory.java | 聊天记录保存：按日期、好友、房间（room:房间名）查询历史 |

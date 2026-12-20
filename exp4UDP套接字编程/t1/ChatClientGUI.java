@@ -294,9 +294,9 @@ public class ChatClientGUI {
     // ==================== 会话与消息 ====================
 
     private String convIdForIncoming(ChatMessage msg) {
-        String cmd = msg.getCommand();
-        if (ChatMessage.CMD_PRIVATE.equals(cmd)) return "P:" + msg.getSender();
-        if (ChatMessage.CMD_ROOM_MSG.equals(cmd)) return "R:" + msg.getReceiver();
+        ChatMessage.Command cmd = msg.getCommand();
+        if (cmd == ChatMessage.Command.PRIVATE) return "P:" + msg.getSender();
+        if (cmd == ChatMessage.Command.ROOM_MSG) return "R:" + msg.getReceiver();
         return CONV_GROUP;
     }
 
@@ -401,23 +401,23 @@ public class ChatClientGUI {
     }
 
     private void handleControl(ChatMessage msg) {
-        String cmd = msg.getCommand();
+        ChatMessage.Command cmd = msg.getCommand();
         if (cmd == null) return;
         switch (cmd) {
-            case ChatMessage.CMD_ROOM_LIST:
+            case ROOM_LIST:
                 updateRoomList(splitComma(msg.getContent()));
                 break;
-            case ChatMessage.CMD_ROOM_OK:
+            case ROOM_OK:
                 addMessage(currentConv, new MsgRecord("系统", msg.getContent(), nowTime(), false, true));
                 if (chatClient != null) chatClient.requestRoomList(); // 操作成功后刷新房间列表
                 break;
-            case ChatMessage.CMD_ROOM_FAIL:
+            case ROOM_FAIL:
                 JOptionPane.showMessageDialog(frame, msg.getContent(), "操作失败", JOptionPane.WARNING_MESSAGE);
                 break;
-            case ChatMessage.CMD_SYSTEM:
+            case SYSTEM:
                 addMessage(currentConv, new MsgRecord("系统", msg.getContent(), nowTime(), false, true));
                 break;
-            case ChatMessage.CMD_HISTORY:
+            case HISTORY:
                 showHistoryDialog(msg.getContent());
                 break;
             default:

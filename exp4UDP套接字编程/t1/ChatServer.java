@@ -98,19 +98,17 @@ public class ChatServer {
     private void handlePacket(DatagramPacket packet) {
         try {
             byte[] data = Arrays.copyOf(packet.getData(), packet.getLength());
-            // try-with-resources 确保 ObjectInputStream 使用后即关闭
-            try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(data))) {
-                Object obj = ois.readObject();
-                if (!(obj instanceof ChatMessage)) {
-                    return;
-                }
-                ChatMessage msg = (ChatMessage) obj;
-                msg.setTimestamp(System.currentTimeMillis());
+            // 反序列化抽取到 Translate 工具类
+            Object obj = Translate.fromBytes(data);
+            if (!(obj instanceof ChatMessage)) {
+                return;
+            }
+            ChatMessage msg = (ChatMessage) obj;
+            msg.setTimestamp(System.currentTimeMillis());
 
-                ChatMessage response = dispatch(msg, packet.getSocketAddress());
-                if (response != null) {
-                    send(response, packet.getSocketAddress());
-                }
+            ChatMessage response = dispatch(msg, packet.getSocketAddress());
+            if (response != null) {
+                send(response, packet.getSocketAddress());
             }
         } catch (Exception e) {
             System.err.println("处理数据包失败: " + e.getMessage());
@@ -121,36 +119,36 @@ public class ChatServer {
      * 业务分发：根据命令类型执行相应逻辑
      */
     private ChatMessage dispatch(ChatMessage msg, SocketAddress from) {
-        String cmd = msg.getCommand();
+        ChatMessage.Command cmd = msg.getCommand();
         if (cmd == null) {
             return null;
         }
         switch (cmd) {
-            case ChatMessage.CMD_LOGIN:
+            case LOGIN:
                 return handleLogin(msg, from);
-            case ChatMessage.CMD_LOGOUT:
+            case LOGOUT:
                 return handleLogout(msg, from);
-            case ChatMessage.CMD_PUBLIC:
+            case PUBLIC:
                 return handlePublic(msg, from);
-            case ChatMessage.CMD_PRIVATE:
+            case PRIVATE:
                 return handlePrivate(msg, from);
-            case ChatMessage.CMD_USERLIST:
+            case USERLIST:
                 return handleUserList(msg, from);
             // ---- 聊天室管理 ----
-            case ChatMessage.CMD_CREATE_ROOM:
+            case CREATE_ROOM:
                 return handleCreateRoom(msg, from);
-            case ChatMessage.CMD_JOIN_ROOM:
+            case JOIN_ROOM:
                 return handleJoinRoom(msg, from);
-            case ChatMessage.CMD_LEAVE_ROOM:
+            case LEAVE_ROOM:
                 return handleLeaveRoom(msg, from);
-            case ChatMessage.CMD_DELETE_ROOM:
+            case DELETE_ROOM:
                 return handleDeleteRoom(msg, from);
-            case ChatMessage.CMD_ROOM_LIST:
+            case ROOM_LIST:
                 return handleRoomList(msg, from);
-            case ChatMessage.CMD_ROOM_MSG:
+            case ROOM_MSG:
                 return handleRoomMsg(msg, from);
             // ---- 历史记录查询 ----
-            case ChatMessage.CMD_HISTORY:
+            case HISTORY:
                 return handleHistory(msg, from);
             default:
                 return null;
@@ -169,14 +167,14 @@ public class ChatServer {
         // 身份验证
         UserManager.User user = userManager.login(username, password);
         if (user == null) {
-            return new ChatMessage(ChatMessage.CMD_LOGIN_FAIL, "server", username,
+            return new ChatMessage(ChatMessage.Command.LOGIN_FAIL, "server", username,
                     "登录失败：用户名已在线或密码错误");
         }
         // 记录用户地址
         userAddresses.put(username, from);
         System.out.println("用户上线: " + username);
 
-        ChatMessage ok = new ChatMessage(ChatMessage.CMD_LOGIN_OK, "server", username, "登录成功");
+        ChatMessage ok = new ChatMessage(ChatMessage.Command.LOGIN_OK, "server", username, "登录成功");
         // 同时广播在线用户列表
         broadcastUserList();
         return ok;
@@ -192,7 +190,7 @@ public class ChatServer {
         userAddresses.remove(username);
         System.out.println("用户下线: " + username + "（退出 " + rooms + " 个聊天室）");
         broadcastUserList();
-        return new ChatMessage(ChatMessage.CMD_LOGOUT, "server", username, "已注销");
+        return new ChatMessage(ChatMessage.Command.LOGOUT, "server", username, "已注销");
     }
 
     /**
@@ -206,7 +204,7 @@ public class ChatServer {
         String content = msg.getContent();
         for (Map.Entry<String, SocketAddress> e : userAddresses.entrySet()) {
             if (!e.getKey().equals(msg.getSender())) {
-                ChatMessage forward = new ChatMessage(ChatMessage.CMD_PUBLIC, msg.getSender(), "ALL", content);
+                ChatMessage forward = new ChatMessage(ChatMessage.Command.PUBLIC, msg.getSender(), "ALL", content);
                 send(forward, e.getValue());
             }
         }
@@ -223,10 +221,10 @@ public class ChatServer {
 
         SocketAddress target = userAddresses.get(msg.getReceiver());
         if (target == null) {
-            return new ChatMessage(ChatMessage.CMD_PRIVATE, "server", msg.getSender(),
+            return new ChatMessage(ChatMessage.Command.PRIVATE, "server", msg.getSender(),
                     "用户 [" + msg.getReceiver() + "] 不在线");
         }
-        ChatMessage forward = new ChatMessage(ChatMessage.CMD_PRIVATE, msg.getSender(),
+        ChatMessage forward = new ChatMessage(ChatMessage.Command.PRIVATE, msg.getSender(),
                 msg.getReceiver(), msg.getContent());
         send(forward, target);
         return null;
@@ -236,7 +234,7 @@ public class ChatServer {
      * 查询在线用户列表（内容为逗号分隔的用户名，便于客户端解析填充界面）
      */
     private ChatMessage handleUserList(ChatMessage msg, SocketAddress from) {
-        return new ChatMessage(ChatMessage.CMD_USERLIST, "server", msg.getSender(),
+        return new ChatMessage(ChatMessage.Command.USERLIST, "server", msg.getSender(),
                 String.join(", ", userManager.getOnlineUserList()));
     }
 
@@ -248,7 +246,7 @@ public class ChatServer {
             return;
         }
         String names = String.join(", ", userManager.getOnlineUserList());
-        ChatMessage update = new ChatMessage(ChatMessage.CMD_USERLIST, "server", "ALL", names);
+        ChatMessage update = new ChatMessage(ChatMessage.Command.USERLIST, "server", "ALL", names);
         for (SocketAddress addr : userAddresses.values()) {
             send(update, addr);
         }
@@ -271,7 +269,7 @@ public class ChatServer {
             return roomFail(msg.getSender(), "聊天室已存在: " + roomName);
         }
         System.out.println("创建聊天室: " + roomName + "（房主: " + msg.getSender() + "）");
-        return new ChatMessage(ChatMessage.CMD_ROOM_OK, "server", msg.getSender(),
+        return new ChatMessage(ChatMessage.Command.ROOM_OK, "server", msg.getSender(),
                 "已创建聊天室: " + room.getRoomName());
     }
 
@@ -288,7 +286,7 @@ public class ChatServer {
         System.out.println(msg.getSender() + " 加入聊天室: " + room.getRoomName());
         // 通知房间内其他成员
         notifyRoomMembers(room, "用户 " + msg.getSender() + " 加入了聊天室");
-        return new ChatMessage(ChatMessage.CMD_ROOM_OK, "server", msg.getSender(),
+        return new ChatMessage(ChatMessage.Command.ROOM_OK, "server", msg.getSender(),
                 "已加入聊天室: " + room.getRoomName());
     }
 
@@ -307,7 +305,7 @@ public class ChatServer {
         roomManager.leaveRoom(room.getRoomId(), msg.getSender());
         System.out.println(msg.getSender() + " 退出聊天室: " + room.getRoomName());
         notifyRoomMembers(room, "用户 " + msg.getSender() + " 退出了聊天室");
-        return new ChatMessage(ChatMessage.CMD_ROOM_OK, "server", msg.getSender(),
+        return new ChatMessage(ChatMessage.Command.ROOM_OK, "server", msg.getSender(),
                 "已退出聊天室: " + room.getRoomName());
     }
 
@@ -324,7 +322,7 @@ public class ChatServer {
             return roomFail(msg.getSender(), "删除失败：只有房主 [" + room.getOwner() + "] 才能删除");
         }
         System.out.println("删除聊天室: " + roomName + "（操作者: " + msg.getSender() + "）");
-        return new ChatMessage(ChatMessage.CMD_ROOM_OK, "server", msg.getSender(),
+        return new ChatMessage(ChatMessage.Command.ROOM_OK, "server", msg.getSender(),
                 "已删除聊天室: " + roomName);
     }
 
@@ -335,13 +333,13 @@ public class ChatServer {
         // 返回逗号分隔的房间名列表，便于客户端（GUI 侧栏）解析；空时返回空串
         List<ChatRoomManager.ChatRoom> rooms = roomManager.listRooms();
         if (rooms.isEmpty()) {
-            return new ChatMessage(ChatMessage.CMD_ROOM_LIST, "server", msg.getSender(), "");
+            return new ChatMessage(ChatMessage.Command.ROOM_LIST, "server", msg.getSender(), "");
         }
         List<String> names = new ArrayList<>();
         for (ChatRoomManager.ChatRoom room : rooms) {
             names.add(room.getRoomName());
         }
-        return new ChatMessage(ChatMessage.CMD_ROOM_LIST, "server", msg.getSender(), String.join(", ", names));
+        return new ChatMessage(ChatMessage.Command.ROOM_LIST, "server", msg.getSender(), String.join(", ", names));
     }
 
     /**
@@ -359,7 +357,7 @@ public class ChatServer {
         userManager.touch(msg.getSender());
 
         // 保存历史（复用 PUBLIC + receiver=房间名 的归档规则 -> ROOM:房间名/日期.log）
-        chatHistory.save(new ChatMessage(ChatMessage.CMD_PUBLIC, msg.getSender(), room.getRoomName(), msg.getContent()));
+        chatHistory.save(new ChatMessage(ChatMessage.Command.PUBLIC, msg.getSender(), room.getRoomName(), msg.getContent()));
         System.out.println("[房间:" + room.getRoomName() + "] " + msg);
 
         // 转发给房间内其他成员
@@ -367,7 +365,7 @@ public class ChatServer {
             if (member.equals(msg.getSender())) continue;
             SocketAddress addr = userAddresses.get(member);
             if (addr != null) {
-                ChatMessage forward = new ChatMessage(ChatMessage.CMD_ROOM_MSG,
+                ChatMessage forward = new ChatMessage(ChatMessage.Command.ROOM_MSG,
                         msg.getSender(), room.getRoomName(), msg.getContent());
                 send(forward, addr);
             }
@@ -376,7 +374,7 @@ public class ChatServer {
     }
 
     private ChatMessage roomFail(String toUser, String reason) {
-        return new ChatMessage(ChatMessage.CMD_ROOM_FAIL, "server", toUser, reason);
+        return new ChatMessage(ChatMessage.Command.ROOM_FAIL, "server", toUser, reason);
     }
 
     /**
@@ -386,7 +384,7 @@ public class ChatServer {
         for (String member : roomManager.getRoomMembers(room.getRoomId())) {
             SocketAddress addr = userAddresses.get(member);
             if (addr != null) {
-                send(new ChatMessage(ChatMessage.CMD_SYSTEM, "server", member, text), addr);
+                send(new ChatMessage(ChatMessage.Command.SYSTEM, "server", member, text), addr);
             }
         }
     }
@@ -400,23 +398,21 @@ public class ChatServer {
         String query = msg.getContent();
         String result = chatHistory.query(query);
         System.out.println("用户 " + msg.getSender() + " 查询历史: " + query);
-        return new ChatMessage(ChatMessage.CMD_HISTORY, "server", msg.getSender(), result);
+        return new ChatMessage(ChatMessage.Command.HISTORY, "server", msg.getSender(), result);
     }
 
     /**
      * 发送一个聊天消息到指定地址
      */
     private synchronized void send(ChatMessage msg, SocketAddress addr) {
-        // 序列化与发送分离；ObjectOutputStream 用 try-with-resources 确保关闭
-        // （关闭时会 flush，保证数据完整写入底层流），不再依赖易错的手动 flush。
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        try (ObjectOutputStream oos = new ObjectOutputStream(bos)) {
-            oos.writeObject(msg);
+        // 序列化抽取到 Translate 工具类（参考 QQ 示例项目 util.Translate 的设计）
+        byte[] data;
+        try {
+            data = Translate.toBytes(msg);
         } catch (IOException e) {
             System.err.println("消息序列化失败: " + e.getMessage());
             return;
         }
-        byte[] data = bos.toByteArray();
         if (data.length > MAX_PACKET_SIZE) {
             System.err.println("报文过大 (" + data.length + " 字节)，已丢弃");
             return;

@@ -67,7 +67,7 @@ public class ChatClient {
             running = true;
 
             // 发送登录请求
-            ChatMessage login = new ChatMessage(ChatMessage.CMD_LOGIN, username, null, password);
+            ChatMessage login = new ChatMessage(ChatMessage.Command.LOGIN, username, null, password);
             send(login);
 
             // 等待登录响应。注意：服务器在回 LOGIN_OK 之前会先广播在线用户列表（USERLIST），
@@ -81,14 +81,14 @@ public class ChatClient {
                 if (resp == null) {
                     continue; // 本次超时，继续等待
                 }
-                if (ChatMessage.CMD_LOGIN_OK.equals(resp.getCommand())
-                        || ChatMessage.CMD_LOGIN_FAIL.equals(resp.getCommand())) {
+                if (resp.getCommand() == ChatMessage.Command.LOGIN_OK
+                        || resp.getCommand() == ChatMessage.Command.LOGIN_FAIL) {
                     break;
                 }
                 // 其他消息（如 USERLIST 广播）忽略，继续等待登录响应
             }
 
-            if (resp == null || !ChatMessage.CMD_LOGIN_OK.equals(resp.getCommand())) {
+            if (resp == null || resp.getCommand() != ChatMessage.Command.LOGIN_OK) {
                 String reason = (resp == null)
                         ? "服务器无响应（请确认服务器已启动、地址与端口正确）"
                         : resp.getContent();
@@ -138,7 +138,7 @@ public class ChatClient {
     public synchronized void stop() {
         running = false;
         try {
-            ChatMessage logout = new ChatMessage(ChatMessage.CMD_LOGOUT, username, null, null);
+            ChatMessage logout = new ChatMessage(ChatMessage.Command.LOGOUT, username, null, null);
             send(logout);
         } catch (Exception ignored) {
         }
@@ -165,23 +165,23 @@ public class ChatClient {
      * 处理收到的消息
      */
     private void handleIncoming(ChatMessage msg) {
-        String cmd = msg.getCommand();
+        ChatMessage.Command cmd = msg.getCommand();
         if (listener != null) {
             // GUI 模式：按类型分发给监听器
             if (cmd == null) {
                 return;
             }
             switch (cmd) {
-                case ChatMessage.CMD_PUBLIC:
-                case ChatMessage.CMD_PRIVATE:
-                case ChatMessage.CMD_ROOM_MSG:
+                case PUBLIC:
+                case PRIVATE:
+                case ROOM_MSG:
                     listener.onMessage(msg);
                     return;
-                case ChatMessage.CMD_USERLIST:
+                case USERLIST:
                     listener.onUserList(parseUserList(msg.getContent()));
                     return;
                 default:
-                    if (ChatMessage.CMD_ROOM_OK.equals(cmd)) {
+                    if (cmd == ChatMessage.Command.ROOM_OK) {
                         syncJoinedRoomsFromMessage(msg);
                     }
                     listener.onControl(msg);
@@ -193,28 +193,28 @@ public class ChatClient {
             return;
         }
         switch (cmd) {
-            case ChatMessage.CMD_PUBLIC:
-            case ChatMessage.CMD_PRIVATE:
-            case ChatMessage.CMD_ROOM_MSG:
+            case PUBLIC:
+            case PRIVATE:
+            case ROOM_MSG:
                 System.out.println(formatChat(msg));
                 break;
-            case ChatMessage.CMD_USERLIST:
+            case USERLIST:
                 List<String> users = parseUserList(msg.getContent());
                 System.out.println("[系统] 在线用户: " + (users.isEmpty() ? "无" : String.join(", ", users)));
                 break;
-            case ChatMessage.CMD_ROOM_OK:
+            case ROOM_OK:
                 syncJoinedRoomsFromMessage(msg);
                 System.out.println("[系统] " + msg.getContent());
                 break;
-            case ChatMessage.CMD_ROOM_FAIL:
-            case ChatMessage.CMD_ROOM_LIST:
-            case ChatMessage.CMD_SYSTEM:
-            case ChatMessage.CMD_LOGIN_OK:
-            case ChatMessage.CMD_LOGOUT:
-            case ChatMessage.CMD_LOGIN_FAIL:
+            case ROOM_FAIL:
+            case ROOM_LIST:
+            case SYSTEM:
+            case LOGIN_OK:
+            case LOGOUT:
+            case LOGIN_FAIL:
                 System.out.println("[系统] " + msg.getContent());
                 break;
-            case ChatMessage.CMD_HISTORY:
+            case HISTORY:
                 System.out.println("===== 历史记录 =====");
                 System.out.println(msg.getContent());
                 break;
@@ -226,10 +226,10 @@ public class ChatClient {
     private String formatChat(ChatMessage msg) {
         String prefix;
         switch (msg.getCommand()) {
-            case ChatMessage.CMD_PRIVATE:
+            case PRIVATE:
                 prefix = "[私聊] ";
                 break;
-            case ChatMessage.CMD_ROOM_MSG:
+            case ROOM_MSG:
                 prefix = "[房间:" + msg.getReceiver() + "] ";
                 break;
             default:
@@ -269,65 +269,64 @@ public class ChatClient {
 
     /** 发送群聊消息 */
     public void sendPublic(String content) {
-        send(new ChatMessage(ChatMessage.CMD_PUBLIC, username, "ALL", content));
+        send(new ChatMessage(ChatMessage.Command.PUBLIC, username, "ALL", content));
     }
 
     /** 发送私聊消息 */
     public void sendPrivate(String targetUser, String content) {
-        send(new ChatMessage(ChatMessage.CMD_PRIVATE, username, targetUser, content));
+        send(new ChatMessage(ChatMessage.Command.PRIVATE, username, targetUser, content));
     }
 
     /** 发送聊天室消息 */
     public void sendRoom(String roomName, String content) {
-        send(new ChatMessage(ChatMessage.CMD_ROOM_MSG, username, roomName, content));
+        send(new ChatMessage(ChatMessage.Command.ROOM_MSG, username, roomName, content));
     }
 
     /** 请求在线用户列表 */
     public void requestUserList() {
-        send(new ChatMessage(ChatMessage.CMD_USERLIST, username, null, null));
+        send(new ChatMessage(ChatMessage.Command.USERLIST, username, null, null));
     }
 
     /** 创建聊天室 */
     public void createRoom(String roomName) {
-        send(new ChatMessage(ChatMessage.CMD_CREATE_ROOM, username, null, roomName));
+        send(new ChatMessage(ChatMessage.Command.CREATE_ROOM, username, null, roomName));
     }
 
     /** 加入聊天室 */
     public void joinRoom(String roomName) {
-        send(new ChatMessage(ChatMessage.CMD_JOIN_ROOM, username, null, roomName));
+        send(new ChatMessage(ChatMessage.Command.JOIN_ROOM, username, null, roomName));
     }
 
     /** 退出聊天室 */
     public void leaveRoom(String roomName) {
-        send(new ChatMessage(ChatMessage.CMD_LEAVE_ROOM, username, null, roomName));
+        send(new ChatMessage(ChatMessage.Command.LEAVE_ROOM, username, null, roomName));
     }
 
     /** 删除聊天室（仅房主） */
     public void deleteRoom(String roomName) {
-        send(new ChatMessage(ChatMessage.CMD_DELETE_ROOM, username, null, roomName));
+        send(new ChatMessage(ChatMessage.Command.DELETE_ROOM, username, null, roomName));
     }
 
     /** 查询聊天室列表 */
     public void requestRoomList() {
-        send(new ChatMessage(ChatMessage.CMD_ROOM_LIST, username, null, null));
+        send(new ChatMessage(ChatMessage.Command.ROOM_LIST, username, null, null));
     }
 
     /** 查询历史记录（query: 日期 2026-12-20 / 好友名 / room:房间名） */
     public void requestHistory(String query) {
-        send(new ChatMessage(ChatMessage.CMD_HISTORY, username, null, query));
+        send(new ChatMessage(ChatMessage.Command.HISTORY, username, null, query));
     }
 
     /** 底层发送 */
     private synchronized void send(ChatMessage msg) {
-        // ObjectOutputStream 用 try-with-resources 确保关闭（关闭即 flush，数据完整写入底层流）
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        try (ObjectOutputStream oos = new ObjectOutputStream(bos)) {
-            oos.writeObject(msg);
+        // 序列化抽取到 Translate 工具类（参考 QQ 示例项目 util.Translate 的设计）
+        byte[] data;
+        try {
+            data = Translate.toBytes(msg);
         } catch (IOException e) {
             System.err.println("消息序列化失败: " + e.getMessage());
             return;
         }
-        byte[] data = bos.toByteArray();
         if (data.length > MAX_PACKET_SIZE) {
             System.err.println("报文过大 (" + data.length + " 字节)，请缩短内容");
             return;
@@ -347,13 +346,10 @@ public class ChatClient {
             byte[] buffer = new byte[MAX_PACKET_SIZE];
             DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
             socket.receive(packet);
-            // try-with-resources 确保 ObjectInputStream 使用后即关闭
-            try (ObjectInputStream ois = new ObjectInputStream(
-                    new ByteArrayInputStream(packet.getData(), 0, packet.getLength()))) {
-                Object obj = ois.readObject();
-                if (obj instanceof ChatMessage) {
-                    return (ChatMessage) obj;
-                }
+            // 反序列化抽取到 Translate 工具类
+            Object obj = Translate.fromBytes(Arrays.copyOf(packet.getData(), packet.getLength()));
+            if (obj instanceof ChatMessage) {
+                return (ChatMessage) obj;
             }
         } catch (SocketTimeoutException e) {
             // 超时：视为暂未收到消息，返回 null（登录阶段表示服务器无响应）
@@ -436,7 +432,7 @@ public class ChatClient {
     private void emit(String text) {
         if (listener != null) {
             // 本地提示包装为系统消息，交由 GUI 的 onControl 显示在当前会话
-            listener.onControl(new ChatMessage(ChatMessage.CMD_SYSTEM, "系统", null, text));
+            listener.onControl(new ChatMessage(ChatMessage.Command.SYSTEM, "系统", null, text));
         } else {
             System.out.println("[提示] " + text);
         }

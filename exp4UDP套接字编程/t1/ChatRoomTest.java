@@ -52,94 +52,94 @@ public class ChatRoomTest {
                 alice.lastLoginOk && bob.lastLoginOk && carol.lastLoginOk);
 
         // ---- 创建聊天室 ----
-        alice.send(new ChatMessage(ChatMessage.CMD_CREATE_ROOM, "alice", null, "general"));
-        ChatMessage r = alice.waitFor(ChatMessage.CMD_ROOM_OK, 2000);
+        alice.send(new ChatMessage(ChatMessage.Command.CREATE_ROOM, "alice", null, "general"));
+        ChatMessage r = alice.waitFor(ChatMessage.Command.ROOM_OK, 2000);
         check("alice 创建聊天室 general 成功", r != null);
 
         // 重名创建应失败
-        alice.send(new ChatMessage(ChatMessage.CMD_CREATE_ROOM, "alice", null, "general"));
-        ChatMessage r2 = alice.waitFor(ChatMessage.CMD_ROOM_FAIL, 2000);
+        alice.send(new ChatMessage(ChatMessage.Command.CREATE_ROOM, "alice", null, "general"));
+        ChatMessage r2 = alice.waitFor(ChatMessage.Command.ROOM_FAIL, 2000);
         check("重复创建同名聊天室被拒绝", r2 != null);
 
         // ---- 加入聊天室 ----
-        bob.send(new ChatMessage(ChatMessage.CMD_JOIN_ROOM, "bob", null, "general"));
-        ChatMessage r3 = bob.waitFor(ChatMessage.CMD_ROOM_OK, 2000);
+        bob.send(new ChatMessage(ChatMessage.Command.JOIN_ROOM, "bob", null, "general"));
+        ChatMessage r3 = bob.waitFor(ChatMessage.Command.ROOM_OK, 2000);
         check("bob 加入聊天室成功", r3 != null);
 
-        carol.send(new ChatMessage(ChatMessage.CMD_JOIN_ROOM, "carol", null, "general"));
-        ChatMessage r4 = carol.waitFor(ChatMessage.CMD_ROOM_OK, 2000);
+        carol.send(new ChatMessage(ChatMessage.Command.JOIN_ROOM, "carol", null, "general"));
+        ChatMessage r4 = carol.waitFor(ChatMessage.Command.ROOM_OK, 2000);
         check("carol 加入聊天室成功", r4 != null);
 
         // 加入不存在的房间应失败
-        bob.send(new ChatMessage(ChatMessage.CMD_JOIN_ROOM, "bob", null, "nonexistent"));
-        ChatMessage r5 = bob.waitFor(ChatMessage.CMD_ROOM_FAIL, 2000);
+        bob.send(new ChatMessage(ChatMessage.Command.JOIN_ROOM, "bob", null, "nonexistent"));
+        ChatMessage r5 = bob.waitFor(ChatMessage.Command.ROOM_FAIL, 2000);
         check("加入不存在的聊天室被拒绝", r5 != null);
 
         // ---- 聊天室消息只发给成员 ----
         bob.drain();
-        alice.send(new ChatMessage(ChatMessage.CMD_ROOM_MSG, "alice", "general", "大家好，这是房间消息"));
-        ChatMessage got = bob.waitFor(ChatMessage.CMD_ROOM_MSG, 2000);
+        alice.send(new ChatMessage(ChatMessage.Command.ROOM_MSG, "alice", "general", "大家好，这是房间消息"));
+        ChatMessage got = bob.waitFor(ChatMessage.Command.ROOM_MSG, 2000);
         check("bob 收到房间消息", got != null && "大家好，这是房间消息".equals(got.getContent()));
 
-        ChatMessage gotCarol = carol.waitFor(ChatMessage.CMD_ROOM_MSG, 2000);
+        ChatMessage gotCarol = carol.waitFor(ChatMessage.Command.ROOM_MSG, 2000);
         check("carol 收到房间消息", gotCarol != null);
 
         // 退出房间后不再收到消息
-        bob.send(new ChatMessage(ChatMessage.CMD_LEAVE_ROOM, "bob", null, "general"));
-        ChatMessage leaveR = bob.waitFor(ChatMessage.CMD_ROOM_OK, 2000);
+        bob.send(new ChatMessage(ChatMessage.Command.LEAVE_ROOM, "bob", null, "general"));
+        ChatMessage leaveR = bob.waitFor(ChatMessage.Command.ROOM_OK, 2000);
         check("bob 退出聊天室成功", leaveR != null);
 
         bob.drain();
-        alice.send(new ChatMessage(ChatMessage.CMD_ROOM_MSG, "alice", "general", "bob 已退出后发送的消息"));
-        ChatMessage shouldNotGet = bob.waitFor(ChatMessage.CMD_ROOM_MSG, 1500);
+        alice.send(new ChatMessage(ChatMessage.Command.ROOM_MSG, "alice", "general", "bob 已退出后发送的消息"));
+        ChatMessage shouldNotGet = bob.waitFor(ChatMessage.Command.ROOM_MSG, 1500);
         check("bob 退出后不再收到房间消息", shouldNotGet == null);
 
         // 非成员发言被拒绝
-        bob.send(new ChatMessage(ChatMessage.CMD_ROOM_MSG, "bob", "general", "我也在房间外发言"));
-        ChatMessage denyR = bob.waitFor(ChatMessage.CMD_ROOM_FAIL, 2000);
+        bob.send(new ChatMessage(ChatMessage.Command.ROOM_MSG, "bob", "general", "我也在房间外发言"));
+        ChatMessage denyR = bob.waitFor(ChatMessage.Command.ROOM_FAIL, 2000);
         check("非成员发言被拒绝", denyR != null);
 
         // ---- 删除权限校验 ----
-        carol.send(new ChatMessage(ChatMessage.CMD_DELETE_ROOM, "carol", null, "general"));
-        ChatMessage delDeny = carol.waitFor(ChatMessage.CMD_ROOM_FAIL, 2000);
+        carol.send(new ChatMessage(ChatMessage.Command.DELETE_ROOM, "carol", null, "general"));
+        ChatMessage delDeny = carol.waitFor(ChatMessage.Command.ROOM_FAIL, 2000);
         check("非房主删除聊天室被拒绝", delDeny != null);
 
-        alice.send(new ChatMessage(ChatMessage.CMD_DELETE_ROOM, "alice", null, "general"));
-        ChatMessage delOk = alice.waitFor(ChatMessage.CMD_ROOM_OK, 2000);
+        alice.send(new ChatMessage(ChatMessage.Command.DELETE_ROOM, "alice", null, "general"));
+        ChatMessage delOk = alice.waitFor(ChatMessage.Command.ROOM_OK, 2000);
         check("房主删除聊天室成功", delOk != null);
 
         // ---- 历史记录查询 ----
         // 先造一些可查询的历史：重新建房间并发消息
-        alice.send(new ChatMessage(ChatMessage.CMD_CREATE_ROOM, "alice", null, "histroom"));
-        alice.waitFor(ChatMessage.CMD_ROOM_OK, 2000);
-        carol.send(new ChatMessage(ChatMessage.CMD_JOIN_ROOM, "carol", null, "histroom"));
-        carol.waitFor(ChatMessage.CMD_ROOM_OK, 2000);
-        alice.send(new ChatMessage(ChatMessage.CMD_ROOM_MSG, "alice", "histroom", "历史测试消息XYZ"));
+        alice.send(new ChatMessage(ChatMessage.Command.CREATE_ROOM, "alice", null, "histroom"));
+        alice.waitFor(ChatMessage.Command.ROOM_OK, 2000);
+        carol.send(new ChatMessage(ChatMessage.Command.JOIN_ROOM, "carol", null, "histroom"));
+        carol.waitFor(ChatMessage.Command.ROOM_OK, 2000);
+        alice.send(new ChatMessage(ChatMessage.Command.ROOM_MSG, "alice", "histroom", "历史测试消息XYZ"));
         Thread.sleep(500);
 
-        alice.send(new ChatMessage(ChatMessage.CMD_HISTORY, "alice", null, "room:histroom"));
-        ChatMessage hist = alice.waitFor(ChatMessage.CMD_HISTORY, 2000);
+        alice.send(new ChatMessage(ChatMessage.Command.HISTORY, "alice", null, "room:histroom"));
+        ChatMessage hist = alice.waitFor(ChatMessage.Command.HISTORY, 2000);
         check("按房间查询历史记录包含刚发的消息",
                 hist != null && hist.getContent() != null && hist.getContent().contains("历史测试消息XYZ"));
 
         // 按日期查询公共记录（今天）
         String today = new java.text.SimpleDateFormat("yyyy-MM-dd").format(new Date());
-        alice.send(new ChatMessage(ChatMessage.CMD_HISTORY, "alice", null, today));
-        ChatMessage histDay = alice.waitFor(ChatMessage.CMD_HISTORY, 2000);
+        alice.send(new ChatMessage(ChatMessage.Command.HISTORY, "alice", null, today));
+        ChatMessage histDay = alice.waitFor(ChatMessage.Command.HISTORY, 2000);
         check("按日期查询历史记录有响应", histDay != null);
 
         // ---- 注销时自动退出所有房间 ----
         // carol 仍在 histroom 中，注销后查询房间成员应不含 carol
         carol.drain(); // 清空历史消息，避免旧消息干扰后续 waitFor
-        carol.send(new ChatMessage(ChatMessage.CMD_LOGOUT, "carol", null, null));
+        carol.send(new ChatMessage(ChatMessage.Command.LOGOUT, "carol", null, null));
         Thread.sleep(500);
-        alice.send(new ChatMessage(ChatMessage.CMD_ROOM_MSG, "alice", "histroom", "注销后消息"));
-        ChatMessage afterLogout = carol.waitFor(ChatMessage.CMD_ROOM_MSG, 1500);
+        alice.send(new ChatMessage(ChatMessage.Command.ROOM_MSG, "alice", "histroom", "注销后消息"));
+        ChatMessage afterLogout = carol.waitFor(ChatMessage.Command.ROOM_MSG, 1500);
         check("注销后自动退出所有房间（收不到消息）", afterLogout == null);
 
         // ---- 房间列表 ----
-        alice.send(new ChatMessage(ChatMessage.CMD_ROOM_LIST, "alice", null, null));
-        ChatMessage listR = alice.waitFor(ChatMessage.CMD_ROOM_LIST, 2000);
+        alice.send(new ChatMessage(ChatMessage.Command.ROOM_LIST, "alice", null, null));
+        ChatMessage listR = alice.waitFor(ChatMessage.Command.ROOM_LIST, 2000);
         check("查询房间列表有响应且包含 histroom",
                 listR != null && listR.getContent() != null && listR.getContent().contains("histroom"));
 
@@ -192,10 +192,10 @@ public class ChatRoomTest {
                             ChatMessage m = (ChatMessage) o;
                             // 只接收发给自己的消息（receiver 为空或等于自己用户名）
                             // 房间消息的 receiver 是房间名，服务器只转发给成员，
-                            // 因此 CMD_ROOM_MSG 一律接收；其余按 receiver/发送者过滤
+                            // 因此 Command.ROOM_MSG 一律接收；其余按 receiver/发送者过滤
                             if (m.getReceiver() == null || m.getReceiver().equals("ALL")
                                     || m.getReceiver().equals(name) || "server".equals(m.getSender())
-                                    || ChatMessage.CMD_ROOM_MSG.equals(m.getCommand())) {
+                                    || m.getCommand() == ChatMessage.Command.ROOM_MSG) {
                                 received.add(m);
                             }
                         }
@@ -215,8 +215,8 @@ public class ChatRoomTest {
         private final int port;
 
         void login(String pwd) throws Exception {
-            send(new ChatMessage(ChatMessage.CMD_LOGIN, name, null, pwd));
-            ChatMessage resp = waitFor(ChatMessage.CMD_LOGIN_OK, 2000);
+            send(new ChatMessage(ChatMessage.Command.LOGIN, name, null, pwd));
+            ChatMessage resp = waitFor(ChatMessage.Command.LOGIN_OK, 2000);
             lastLoginOk = resp != null;
             Thread.sleep(200);
         }
@@ -231,12 +231,12 @@ public class ChatRoomTest {
         }
 
         /** 等待指定命令类型的消息（排除登录广播等干扰） */
-        ChatMessage waitFor(String command, long timeoutMs) throws InterruptedException {
+        ChatMessage waitFor(ChatMessage.Command command, long timeoutMs) throws InterruptedException {
             long deadline = System.currentTimeMillis() + timeoutMs;
             while (System.currentTimeMillis() < deadline) {
                 synchronized (received) {
                     for (ChatMessage m : received) {
-                        if (command.equals(m.getCommand())) {
+                        if (command == m.getCommand()) {
                             received.remove(m);
                             return m;
                         }
@@ -254,7 +254,7 @@ public class ChatRoomTest {
         }
 
         void stop() throws Exception {
-            send(new ChatMessage(ChatMessage.CMD_LOGOUT, name, null, null));
+            send(new ChatMessage(ChatMessage.Command.LOGOUT, name, null, null));
             Thread.sleep(200);
             socket.close();
         }

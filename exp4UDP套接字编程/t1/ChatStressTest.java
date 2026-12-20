@@ -25,7 +25,7 @@ public class ChatStressTest {
                     String uname = "testuser" + uid;
 
                     // 登录
-                    send(sock, host, port, new ChatMessage(ChatMessage.CMD_LOGIN, uname, null, "pwd" + uid));
+                    send(sock, host, port, new ChatMessage(ChatMessage.Command.LOGIN, uname, null, "pwd" + uid));
                     ChatMessage resp = receive(sock);
                     System.out.println("[" + uname + "] 登录: " + (resp == null ? "无响应" : resp.getContent()));
 
@@ -33,24 +33,24 @@ public class ChatStressTest {
                     Thread.sleep(500);
 
                     // 群聊
-                    send(sock, host, port, new ChatMessage(ChatMessage.CMD_PUBLIC, uname, "ALL",
+                    send(sock, host, port, new ChatMessage(ChatMessage.Command.PUBLIC, uname, "ALL",
                             "你好，这是 " + uname + " 的群聊消息"));
                     receive(sock);
 
                     // 私聊给下一个用户
                     String target = "testuser" + ((uid + 1) % userCount);
-                    send(sock, host, port, new ChatMessage(ChatMessage.CMD_PRIVATE, uname, target,
+                    send(sock, host, port, new ChatMessage(ChatMessage.Command.PRIVATE, uname, target,
                             "这是 " + uname + " 发给 " + target + " 的私聊"));
                     ChatMessage pm = receive(sock);
                     System.out.println("[" + uname + "] 私聊响应: " + (pm == null ? "无" : pm.getContent()));
 
                     // 查询用户列表
-                    send(sock, host, port, new ChatMessage(ChatMessage.CMD_USERLIST, uname, null, null));
+                    send(sock, host, port, new ChatMessage(ChatMessage.Command.USERLIST, uname, null, null));
                     ChatMessage ul = receive(sock);
                     System.out.println("[" + uname + "] " + (ul == null ? "无" : ul.getContent()));
 
                     // 注销
-                    send(sock, host, port, new ChatMessage(ChatMessage.CMD_LOGOUT, uname, null, null));
+                    send(sock, host, port, new ChatMessage(ChatMessage.Command.LOGOUT, uname, null, null));
                     sock.close();
                 } catch (Exception e) {
                     System.out.println("用户" + uid + " 异常: " + e.getMessage());
