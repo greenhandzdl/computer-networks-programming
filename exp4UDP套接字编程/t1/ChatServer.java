@@ -41,9 +41,18 @@ public class ChatServer {
     public void start() {
         try {
             socket = new DatagramSocket(port);
-            running = true;
-            System.out.println("UDP 聊天服务器已启动，监听端口 " + port);
+        } catch (SocketException e) {
+            // 端口绑定失败必须明确报错，绝不能静默返回（否则进程以退出码0悄悄结束，难以排查）
+            System.err.println("【启动失败】无法绑定端口 " + port + "（可能已被其他进程占用）");
+            System.err.println("原因: " + e.getMessage());
+            System.err.println("排查: lsof -i UDP:" + port + " 查找占用进程并停止它");
+            System.err.println("或换端口启动: java ChatServer <其他端口>");
+            throw new IllegalStateException("端口绑定失败: " + port, e);
+        }
+        running = true;
+        System.out.println("UDP 聊天服务器已启动，监听端口 " + port);
 
+        try {
             byte[] buffer = new byte[MAX_PACKET_SIZE];
             while (running) {
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
@@ -402,6 +411,11 @@ public class ChatServer {
         }
         ChatServer server = new ChatServer(port);
         Runtime.getRuntime().addShutdownHook(new Thread(server::stop));
-        server.start();
+        try {
+            server.start();
+        } catch (IllegalStateException e) {
+            // 绑定失败时 start() 已打印详细原因，这里以非零码退出
+            System.exit(1);
+        }
     }
 }
