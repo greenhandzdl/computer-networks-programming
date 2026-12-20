@@ -6,11 +6,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * 聊天室管理器 - 负责聊天室的建立、删除和用户的加入/退出
  *
  * 一个聊天室维护一个成员集合；用户可以创建房间、加入房间、退出房间、解散房间。
- * 所有操作均为线程安全。
+ *
+ * 线程安全模型：
+ * - 底层 rooms 用 ConcurrentHashMap、成员集合用并发 Set，单个读写操作线程安全；
+ * - 涉及"检查后再修改"的复合操作（建房查重、删除、退出后自动销毁、批量退出）
+ *   通过内部锁保证原子性，消除并发下的 check-then-act 竞态。
  */
 public class ChatRoomManager {
 
     private final Map<String, ChatRoom> rooms = new ConcurrentHashMap<>();
+
+    /** 复合操作锁：保证"检查后再修改"类操作（建房查重、删除、退出自动销毁、批量退出）的原子性 */
+    private final Object lock = new Object();
 
     /**
      * 聊天室对象
@@ -54,14 +61,29 @@ public class ChatRoomManager {
     }
 
     /**
+     * 原子地"不存在则创建"：若同名聊天室已存在则返回 null。
+     * 将"查重 + 创建"合并为一个原子操作，避免并发下两个同名房间被同时创建。
+     */
+    public ChatRoom createRoomIfAbsent(String roomName, String owner) {
+        synchronized (lock) {
+            if (findRoomByName(roomName) != null) {
+                return null;
+            }
+            return createRoom(roomName, owner);
+        }
+    }
+
+    /**
      * 删除聊天室（仅房主可删除）
      */
     public boolean deleteRoom(String roomId, String requester) {
-        ChatRoom room = rooms.get(roomId);
-        if (room == null || !room.getOwner().equals(requester)) {
-            return false;
+        synchronized (lock) {
+            ChatRoom room = rooms.get(roomId);
+            if (room == null || !room.getOwner().equals(requester)) {
+                return false;
+            }
+            return rooms.remove(roomId) != null;
         }
-        return rooms.remove(roomId) != null;
     }
 
     /**
@@ -79,16 +101,18 @@ public class ChatRoomManager {
      * 退出聊天室
      */
     public boolean leaveRoom(String roomId, String username) {
-        ChatRoom room = rooms.get(roomId);
-        if (room == null) {
-            return false;
+        synchronized (lock) {
+            ChatRoom room = rooms.get(roomId);
+            if (room == null) {
+                return false;
+            }
+            boolean removed = room.removeMember(username);
+            // 房间无人时自动销毁（加锁保证不会误删并发刚被加入的非空房间）
+            if (room.size() == 0) {
+                rooms.remove(roomId);
+            }
+            return removed;
         }
-        boolean removed = room.removeMember(username);
-        // 房间无人时自动销毁
-        if (room.size() == 0) {
-            rooms.remove(roomId);
-        }
-        return removed;
     }
 
     /**
@@ -134,18 +158,20 @@ public class ChatRoomManager {
      * @return 实际退出的房间数量
      */
     public int removeUserFromAllRooms(String username) {
-        int count = 0;
-        Iterator<Map.Entry<String, ChatRoom>> it = rooms.entrySet().iterator();
-        while (it.hasNext()) {
-            ChatRoom room = it.next().getValue();
-            if (room.removeMember(username)) {
-                count++;
-                // 房间无人时自动销毁
-                if (room.size() == 0) {
-                    it.remove();
+        synchronized (lock) {
+            int count = 0;
+            Iterator<Map.Entry<String, ChatRoom>> it = rooms.entrySet().iterator();
+            while (it.hasNext()) {
+                ChatRoom room = it.next().getValue();
+                if (room.removeMember(username)) {
+                    count++;
+                    // 房间无人时自动销毁
+                    if (room.size() == 0) {
+                        it.remove();
+                    }
                 }
             }
+            return count;
         }
-        return count;
     }
 }

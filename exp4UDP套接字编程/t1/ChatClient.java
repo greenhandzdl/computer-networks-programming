@@ -1,6 +1,7 @@
 import java.io.*;
 import java.net.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 实验四：UDP 套接字编程
@@ -19,10 +20,10 @@ public class ChatClient {
 
     private static final int MAX_PACKET_SIZE = 8192;
 
-    private String serverHost;
-    private int serverPort;
+    private final String serverHost;
+    private final int serverPort;
     private DatagramSocket socket;
-    private String username;
+    private final String username;
     volatile boolean running;
 
     /** 登录超时（毫秒）：避免服务器无响应时 receive() 永久阻塞、卡死界面 */
@@ -31,8 +32,9 @@ public class ChatClient {
     /** 最近一次登录/连接失败的原因（供 GUI 展示） */
     private volatile String lastError;
 
-    /** 已加入的聊天室（本地缓存，以服务器响应为准同步） */
-    private final Set<String> joinedRooms = new LinkedHashSet<>();
+    /** 已加入的聊天室（本地缓存，以服务器响应为准同步）。
+     *  由接收线程写入，故使用并发集合：迭代弱一致，不会抛 ConcurrentModificationException。 */
+    private final Set<String> joinedRooms = ConcurrentHashMap.newKeySet();
 
     /** 消息显示区域回调（可为 null，表示纯命令行） */
     private MessageListener listener;
@@ -133,7 +135,7 @@ public class ChatClient {
         }
     }
 
-    public void stop() {
+    public synchronized void stop() {
         running = false;
         try {
             ChatMessage logout = new ChatMessage(ChatMessage.CMD_LOGOUT, username, null, null);
@@ -306,16 +308,20 @@ public class ChatClient {
 
     /** 底层发送 */
     private synchronized void send(ChatMessage msg) {
-        try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            ObjectOutputStream oos = new ObjectOutputStream(bos);
+        // ObjectOutputStream 用 try-with-resources 确保关闭（关闭即 flush，数据完整写入底层流）
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (ObjectOutputStream oos = new ObjectOutputStream(bos)) {
             oos.writeObject(msg);
-            oos.flush();
-            byte[] data = bos.toByteArray();
-            if (data.length > MAX_PACKET_SIZE) {
-                System.err.println("报文过大 (" + data.length + " 字节)，请缩短内容");
-                return;
-            }
+        } catch (IOException e) {
+            System.err.println("消息序列化失败: " + e.getMessage());
+            return;
+        }
+        byte[] data = bos.toByteArray();
+        if (data.length > MAX_PACKET_SIZE) {
+            System.err.println("报文过大 (" + data.length + " 字节)，请缩短内容");
+            return;
+        }
+        try {
             DatagramPacket packet = new DatagramPacket(data, data.length,
                     InetAddress.getByName(serverHost), serverPort);
             socket.send(packet);
@@ -330,11 +336,13 @@ public class ChatClient {
             byte[] buffer = new byte[MAX_PACKET_SIZE];
             DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
             socket.receive(packet);
-            ObjectInputStream ois = new ObjectInputStream(
-                    new ByteArrayInputStream(packet.getData(), 0, packet.getLength()));
-            Object obj = ois.readObject();
-            if (obj instanceof ChatMessage) {
-                return (ChatMessage) obj;
+            // try-with-resources 确保 ObjectInputStream 使用后即关闭
+            try (ObjectInputStream ois = new ObjectInputStream(
+                    new ByteArrayInputStream(packet.getData(), 0, packet.getLength()))) {
+                Object obj = ois.readObject();
+                if (obj instanceof ChatMessage) {
+                    return (ChatMessage) obj;
+                }
             }
         } catch (SocketTimeoutException e) {
             // 超时：视为暂未收到消息，返回 null（登录阶段表示服务器无响应）

@@ -1,5 +1,7 @@
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.util.List;
 
@@ -175,7 +177,19 @@ public class ChatClientGUI {
      */
     private void showMainFrame() {
         frame = new JFrame("聊天室 - " + username);
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        // 关闭时先调用 stop() 发送 LOGOUT 并关闭 socket，再退出 JVM。
+        // 若直接用 EXIT_ON_CLOSE，socket 不会被关闭、服务器端该用户也会一直残留在线。
+        frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        frame.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                if (chatClient != null) {
+                    chatClient.stop();
+                }
+                frame.dispose();
+                System.exit(0);
+            }
+        });
         frame.setSize(620, 520);
         frame.setLocationRelativeTo(null);
         frame.setLayout(new BorderLayout(5, 5));

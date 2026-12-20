@@ -2,6 +2,8 @@ import java.io.*;
 import java.net.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 实验四：UDP 套接字编程
@@ -33,6 +35,9 @@ public class ChatServer {
     /** 记录每个用户地址: username -> SocketAddress */
     private final Map<String, SocketAddress> userAddresses = new ConcurrentHashMap<>();
 
+    /** 服务器就绪信号：socket 绑定成功、即将进入接收循环时释放 */
+    private final CountDownLatch startedLatch = new CountDownLatch(1);
+
     public ChatServer(int port) {
         this.port = port;
         this.chatHistory = new ChatHistory("chat_history");
@@ -51,6 +56,7 @@ public class ChatServer {
         }
         running = true;
         System.out.println("UDP 聊天服务器已启动，监听端口 " + port);
+        startedLatch.countDown(); // 通知等待方：服务器已就绪
 
         try {
             byte[] buffer = new byte[MAX_PACKET_SIZE];
@@ -63,6 +69,10 @@ public class ChatServer {
             if (running) {
                 System.err.println("服务器异常: " + e.getMessage());
             }
+        } finally {
+            // 接收循环退出（正常停止或异常）后确保关闭 socket，避免资源泄漏。
+            // stop() 幂等，与关闭钩子重复调用无副作用。
+            stop();
         }
     }
 
@@ -74,22 +84,33 @@ public class ChatServer {
     }
 
     /**
+     * 阻塞等待服务器完成启动（socket 已绑定、进入接收循环）。
+     * 供测试与健康检查使用，避免用固定 sleep 猜测启动时机导致的竞态。
+     * @return true 表示在超时时间内已启动
+     */
+    public boolean awaitStarted(long timeoutMs) throws InterruptedException {
+        return startedLatch.await(timeoutMs, TimeUnit.MILLISECONDS);
+    }
+
+    /**
      * 处理一个收到的 UDP 数据包
      */
     private void handlePacket(DatagramPacket packet) {
         try {
             byte[] data = Arrays.copyOf(packet.getData(), packet.getLength());
-            ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(data));
-            Object obj = ois.readObject();
-            if (!(obj instanceof ChatMessage)) {
-                return;
-            }
-            ChatMessage msg = (ChatMessage) obj;
-            msg.setTimestamp(System.currentTimeMillis());
+            // try-with-resources 确保 ObjectInputStream 使用后即关闭
+            try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(data))) {
+                Object obj = ois.readObject();
+                if (!(obj instanceof ChatMessage)) {
+                    return;
+                }
+                ChatMessage msg = (ChatMessage) obj;
+                msg.setTimestamp(System.currentTimeMillis());
 
-            ChatMessage response = dispatch(msg, packet.getSocketAddress());
-            if (response != null) {
-                send(response, packet.getSocketAddress());
+                ChatMessage response = dispatch(msg, packet.getSocketAddress());
+                if (response != null) {
+                    send(response, packet.getSocketAddress());
+                }
             }
         } catch (Exception e) {
             System.err.println("处理数据包失败: " + e.getMessage());
@@ -244,10 +265,11 @@ public class ChatServer {
             return roomFail(msg.getSender(), "聊天室名不能为空");
         }
         roomName = roomName.trim();
-        if (roomManager.findRoomByName(roomName) != null) {
+        // 原子"查重+创建"：同名房间已存在时 createRoomIfAbsent 返回 null
+        ChatRoomManager.ChatRoom room = roomManager.createRoomIfAbsent(roomName, msg.getSender());
+        if (room == null) {
             return roomFail(msg.getSender(), "聊天室已存在: " + roomName);
         }
-        ChatRoomManager.ChatRoom room = roomManager.createRoom(roomName, msg.getSender());
         System.out.println("创建聊天室: " + roomName + "（房主: " + msg.getSender() + "）");
         return new ChatMessage(ChatMessage.CMD_ROOM_OK, "server", msg.getSender(),
                 "已创建聊天室: " + room.getRoomName());
@@ -387,16 +409,21 @@ public class ChatServer {
      * 发送一个聊天消息到指定地址
      */
     private synchronized void send(ChatMessage msg, SocketAddress addr) {
-        try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            ObjectOutputStream oos = new ObjectOutputStream(bos);
+        // 序列化与发送分离；ObjectOutputStream 用 try-with-resources 确保关闭
+        // （关闭时会 flush，保证数据完整写入底层流），不再依赖易错的手动 flush。
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (ObjectOutputStream oos = new ObjectOutputStream(bos)) {
             oos.writeObject(msg);
-            oos.flush();
-            byte[] data = bos.toByteArray();
-            if (data.length > MAX_PACKET_SIZE) {
-                System.err.println("报文过大 (" + data.length + " 字节)，已丢弃");
-                return;
-            }
+        } catch (IOException e) {
+            System.err.println("消息序列化失败: " + e.getMessage());
+            return;
+        }
+        byte[] data = bos.toByteArray();
+        if (data.length > MAX_PACKET_SIZE) {
+            System.err.println("报文过大 (" + data.length + " 字节)，已丢弃");
+            return;
+        }
+        try {
             DatagramPacket packet = new DatagramPacket(data, data.length, addr);
             socket.send(packet);
         } catch (IOException e) {
