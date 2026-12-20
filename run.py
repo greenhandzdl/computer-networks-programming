@@ -69,7 +69,8 @@ def collect_sources(exp_root):
     for entry in sorted(os.listdir(exp_root)):
         sub = os.path.join(exp_root, entry)
         if os.path.isdir(sub) and re.fullmatch(r"t\d+", entry):
-            src_files.extend(sorted(glob.glob(os.path.join(sub, "*.java"))))
+            # 递归收集 tN 下所有 .java（含 util/ 等子包）
+            src_files.extend(sorted(glob.glob(os.path.join(sub, "**", "*.java"), recursive=True)))
     return src_files
 
 
@@ -86,7 +87,7 @@ def compile_one(name, exp_root):
         rc = subprocess.call([JAVAC, "-encoding", "UTF-8", "-d", out_dir] + src_files,
                              stdout=logf, stderr=logf)
     if rc == 0:
-        n = len(glob.glob(os.path.join(out_dir, "*.class")))
+        n = len(glob.glob(os.path.join(out_dir, "**", "*.class"), recursive=True))
         print("OK（%d 个 class）" % n)
         return True
     else:
