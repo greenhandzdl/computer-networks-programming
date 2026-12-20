@@ -25,6 +25,12 @@ public class ChatClient {
     private String username;
     volatile boolean running;
 
+    /** 登录超时（毫秒）：避免服务器无响应时 receive() 永久阻塞、卡死界面 */
+    private static final int LOGIN_TIMEOUT_MS = 5000;
+
+    /** 最近一次登录/连接失败的原因（供 GUI 展示） */
+    private volatile String lastError;
+
     /** 已加入的聊天室（本地缓存，以服务器响应为准同步） */
     private final Set<String> joinedRooms = new LinkedHashSet<>();
 
@@ -61,11 +67,37 @@ public class ChatClient {
             // 发送登录请求
             ChatMessage login = new ChatMessage(ChatMessage.CMD_LOGIN, username, null, password);
             send(login);
-            ChatMessage resp = receive();
+
+            // 等待登录响应。注意：服务器在回 LOGIN_OK 之前会先广播在线用户列表（USERLIST），
+            // 因此第一个收到的包可能是 USERLIST 而非登录响应。必须忽略它并继续等待，
+            // 直到收到 LOGIN_OK / LOGIN_FAIL 或总超时，避免把 USERLIST 误判为登录失败。
+            socket.setSoTimeout(500); // 单次 receive 最多等 500ms，循环至总时限
+            long deadline = System.currentTimeMillis() + LOGIN_TIMEOUT_MS;
+            ChatMessage resp = null;
+            while (System.currentTimeMillis() < deadline) {
+                resp = receive();
+                if (resp == null) {
+                    continue; // 本次超时，继续等待
+                }
+                if (ChatMessage.CMD_LOGIN_OK.equals(resp.getCommand())
+                        || ChatMessage.CMD_LOGIN_FAIL.equals(resp.getCommand())) {
+                    break;
+                }
+                // 其他消息（如 USERLIST 广播）忽略，继续等待登录响应
+            }
+
             if (resp == null || !ChatMessage.CMD_LOGIN_OK.equals(resp.getCommand())) {
-                System.out.println("登录失败: " + (resp == null ? "无响应" : resp.getContent()));
+                String reason = (resp == null)
+                        ? "服务器无响应（请确认服务器已启动、地址与端口正确）"
+                        : resp.getContent();
+                lastError = reason;
+                System.out.println("登录失败: " + reason);
+                closeSocketQuietly();
                 return false;
             }
+            // 登录成功，取消登录超时，进入长期接收循环
+            socket.setSoTimeout(0);
+            lastError = null;
             System.out.println("登录成功，欢迎 " + username + "！");
 
             // 启动接收线程（接收服务器转发的消息）
@@ -77,8 +109,27 @@ public class ChatClient {
             requestUserList();
             return true;
         } catch (IOException e) {
-            System.err.println("启动客户端失败: " + e.getMessage());
+            lastError = "启动客户端失败: " + e.getMessage();
+            System.err.println(lastError);
+            closeSocketQuietly();
             return false;
+        }
+    }
+
+    /** 获取最近一次登录/连接失败的原因（供 GUI 展示） */
+    public String getLastError() {
+        return lastError;
+    }
+
+    /** 静默关闭 socket（登录失败时清理资源）。DatagramSocket.close() 不抛受检异常 */
+    private void closeSocketQuietly() {
+        running = false;
+        if (socket != null && !socket.isClosed()) {
+            try {
+                socket.close();
+            } catch (RuntimeException ignored) {
+                // 忽略关闭时的任何运行时异常
+            }
         }
     }
 
@@ -142,7 +193,7 @@ public class ChatClient {
                 break;
 
             case ChatMessage.CMD_HISTORY:
-                String title = "===== 历史记录 =====\\n";
+                String title = "===== 历史记录 =====\n";
                 if (listener != null) listener.onSystem(title + msg.getContent());
                 else System.out.println(title + msg.getContent());
                 break;
@@ -285,6 +336,9 @@ public class ChatClient {
             if (obj instanceof ChatMessage) {
                 return (ChatMessage) obj;
             }
+        } catch (SocketTimeoutException e) {
+            // 超时：视为暂未收到消息，返回 null（登录阶段表示服务器无响应）
+            return null;
         } catch (SocketException e) {
             // socket 关闭导致的异常，属于正常退出
             if (running) {

@@ -20,6 +20,9 @@ public class ChatClientGUI {
     private ChatClient chatClient;
     private String username;
 
+    /** 最近一次在线用户列表缓存（主界面创建后应用，避免响应早于界面到达） */
+    private List<String> lastKnownUsers = null;
+
     // 界面组件
     private JFrame frame;
     private JTextArea chatArea;
@@ -91,7 +94,7 @@ public class ChatClientGUI {
 
                 @Override
                 public void onSystem(String text) {
-                    SwingUtilities.invokeLater(() -> appendChat("[系统] " + text + "\\n"));
+                    SwingUtilities.invokeLater(() -> appendChat("[系统] " + text + "\n"));
                 }
 
                 @Override
@@ -99,10 +102,25 @@ public class ChatClientGUI {
                     SwingUtilities.invokeLater(() -> updateUserBox(users));
                 }
             });
-            if (chatClient.start(pwd)) {
-                dialog.dispose();
-                showMainFrame();
-            }
+            // 登录是网络阻塞操作，放到后台线程执行，避免卡死界面（EDT）
+            okButton.setEnabled(false);
+            okButton.setText("登录中...");
+            new Thread(() -> {
+                final boolean ok = chatClient.start(pwd);
+                SwingUtilities.invokeLater(() -> {
+                    okButton.setEnabled(true);
+                    okButton.setText("登录");
+                    if (ok) {
+                        dialog.dispose();
+                        showMainFrame();
+                    } else {
+                        String reason = chatClient.getLastError() != null ? chatClient.getLastError() : "未知错误";
+                        JOptionPane.showMessageDialog(dialog,
+                                "登录失败：" + reason + "（请确认服务器已启动、地址与端口正确、用户名未被其他客户端占用）",
+                                "登录失败", JOptionPane.ERROR_MESSAGE);
+                    }
+                });
+            }, "login-thread").start();
         });
 
         dialog.setVisible(true);
@@ -129,6 +147,10 @@ public class ChatClientGUI {
      * 根据在线用户列表更新私聊下拉框（保留当前选择）
      */
     private void updateUserBox(List<String> users) {
+        lastKnownUsers = users; // 缓存，供主界面创建后应用
+        if (targetUserBox == null) {
+            return; // 登录响应早于主界面创建，等 showMainFrame 应用缓存
+        }
         String current = (String) targetUserBox.getSelectedItem();
         targetUserBox.removeAllItems();
         targetUserBox.addItem("[群聊]");
@@ -186,6 +208,9 @@ public class ChatClientGUI {
         targetPanel.add(new JLabel("发送给:"));
         targetUserBox = new JComboBox<>(new String[]{"[群聊]"});
         targetPanel.add(targetUserBox);
+        if (lastKnownUsers != null) {
+            updateUserBox(lastKnownUsers); // 应用登录期间已到达的在线用户列表
+        }
         targetPanel.add(new JLabel("（/ 开头为命令，如 /join 房间名）"));
         inputPanel.add(targetPanel, BorderLayout.NORTH);
 
@@ -205,9 +230,9 @@ public class ChatClientGUI {
         historyButton.addActionListener(e -> queryHistory());
 
         frame.setVisible(true);
-        appendChat("欢迎 " + username + "！直接输入为群聊；/ 开头为命令。\\n");
+        appendChat("欢迎 " + username + "！直接输入为群聊；/ 开头为命令。\n");
         appendChat("命令: /msg 用户 内容 | /newroom 房间 | /join 房间 | /leave 房间 | "
-                + "/delroom 房间 | /rooms | /room 房间 内容 | /history 查询 | /users\\n");
+                + "/delroom 房间 | /rooms | /room 房间 内容 | /history 查询 | /users\n");
     }
 
     /**
@@ -236,7 +261,7 @@ public class ChatClientGUI {
      * 追加聊天内容
      */
     private void appendChat(String text) {
-        chatArea.append(text + "\\n");
+        chatArea.append(text + "\n");
         chatArea.setCaretPosition(chatArea.getDocument().getLength());
     }
 
