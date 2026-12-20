@@ -216,6 +216,7 @@ public class ChatServer {
             return roomFail(msg.getSender(), "聊天室已存在: " + roomName);
         }
         System.out.println("创建聊天室: " + roomName + "（房主: " + msg.getSender() + "）");
+        broadcastRoomList(msg.getSender()); // 推送给除触发者外的在线用户（触发者凭 ROOM_OK 自行刷新）
         return new ChatMessage(ChatMessage.Command.ROOM_OK, "server", msg.getSender(),
                 "已创建聊天室: " + room.getRoomName());
     }
@@ -260,20 +261,39 @@ public class ChatServer {
             return roomFail(msg.getSender(), "删除失败：只有房主 [" + room.getOwner() + "] 才能删除");
         }
         System.out.println("删除聊天室: " + roomName + "（操作者: " + msg.getSender() + "）");
+        broadcastRoomList(msg.getSender()); // 推送给除触发者外的在线用户
         return new ChatMessage(ChatMessage.Command.ROOM_OK, "server", msg.getSender(),
                 "已删除聊天室: " + roomName);
     }
 
     private ChatMessage handleRoomList(ChatMessage msg, SocketAddress from) {
-        List<ChatRoomManager.ChatRoom> rooms = roomManager.listRooms();
-        if (rooms.isEmpty()) {
-            return new ChatMessage(ChatMessage.Command.ROOM_LIST, "server", msg.getSender(), "");
-        }
+        return new ChatMessage(ChatMessage.Command.ROOM_LIST, "server", msg.getSender(), buildRoomListContent());
+    }
+
+    /** 房间列表内容：逗号分隔的房间名（无房间时为空串） */
+    private String buildRoomListContent() {
         List<String> names = new ArrayList<>();
-        for (ChatRoomManager.ChatRoom room : rooms) {
+        for (ChatRoomManager.ChatRoom room : roomManager.listRooms()) {
             names.add(room.getRoomName());
         }
-        return new ChatMessage(ChatMessage.Command.ROOM_LIST, "server", msg.getSender(), String.join(", ", names));
+        return String.join(", ", names);
+    }
+
+    /**
+     * 把最新房间列表广播给在线用户，使各端房间列表在创建/删除后保持同步。
+     * excludeUser（触发本次变更的用户）除外：他已收到 ROOM_OK，GUI 会据此主动 requestRoomList 刷新，无需重复推送。
+     */
+    private void broadcastRoomList(String excludeUser) {
+        if (userAddresses.isEmpty()) {
+            return;
+        }
+        ChatMessage update = new ChatMessage(ChatMessage.Command.ROOM_LIST, "server", "ALL", buildRoomListContent());
+        for (Map.Entry<String, SocketAddress> e : userAddresses.entrySet()) {
+            if (e.getKey().equals(excludeUser)) {
+                continue;
+            }
+            send(update, e.getValue());
+        }
     }
 
     private ChatMessage handleRoomMsg(ChatMessage msg, SocketAddress from) {

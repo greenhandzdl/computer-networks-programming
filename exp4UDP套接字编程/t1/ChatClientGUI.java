@@ -57,7 +57,10 @@ public class ChatClientGUI {
             @Override
             public void onSuccess() {
                 showMainFrame();
+                // 主界面就绪后再主动拉取房间与在线用户列表，
+                // 避免登录过程中到达的广播早于侧栏创建而被丢弃（新用户首屏空列表）
                 chatClient.requestRoomList();
+                chatClient.requestUserList();
             }
         }).setVisible(true);
     }
