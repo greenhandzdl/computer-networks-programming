@@ -96,20 +96,27 @@ public class ChatPanel extends JPanel {
     private void appendToDoc(ChatMessage m, String self) {
         try {
             StyledDocument d = chatPane.getStyledDocument();
-            int len = d.getLength();
-            d.insertString(len, "[" + m.timeString() + "] ", tsAttrs);
+            appendStyled(d, "[" + m.timeString() + "] ", tsAttrs);
             if (isSystem(m)) {
-                d.insertString(len, "-- " + m.getContent() + " --" + NL, sysAttrs);
+                appendStyled(d, "-- " + m.getContent() + " --" + NL, sysAttrs);
             } else {
                 boolean mine = self != null && self.equals(m.getSender());
                 String name = mine ? "我" : m.getSender();
-                AttributeSet sa = mine ? mySenderAttrs : senderAttrsFor(name);
-                d.insertString(len, name + ": ", sa);
-                d.insertString(len, m.getContent() + NL, contentAttrs);
+                appendStyled(d, name + ": ", mine ? mySenderAttrs : senderAttrsFor(name));
+                appendStyled(d, m.getContent() + NL, contentAttrs);
             }
         } catch (BadLocationException e) {
             // ignore
         }
+    }
+
+    /**
+     * 在文档末尾追加一个带样式的片段。
+     * 注意：每段都必须取当前 d.getLength() 作为插入位置；
+     * 若复用早先取到的偏移量，多段会插到同一位置、顺序反转（消息显示错乱的根源）。
+     */
+    private void appendStyled(StyledDocument d, String text, AttributeSet attrs) throws BadLocationException {
+        d.insertString(d.getLength(), text, attrs);
     }
 
     /** 系统类消息（系统通知、聊天室操作结果）以灰体居中样式显示 */
