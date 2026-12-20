@@ -5,8 +5,6 @@ import util.*;
 
 import javax.swing.*;
 import java.awt.*;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.util.*;
 import java.util.List; // 显式导入，消除与 java.awt.List 的歧义
 
@@ -30,6 +28,16 @@ public class ChatClientGUI {
     private JFrame frame;
     private SidebarPanel sidebar;
     private ChatPanel chatPanel;
+
+    public ChatClientGUI() {
+        // JVM 关闭钩子：窗口用 EXIT_ON_CLOSE 直接关闭时，退出前仍会发送 LOGOUT、关闭 socket，
+        // 避免服务器端把已离开的用户残留在在线列表/聊天室里。钩子对使用者无感，点 X 依旧是直接关闭。
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (chatClient != null) {
+                chatClient.stop();
+            }
+        }));
+    }
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> new ChatClientGUI().showLoginDialog());
@@ -59,17 +67,8 @@ public class ChatClientGUI {
         currentConv = CONV_GROUP;
 
         frame = new JFrame("聊天室 - " + username);
-        frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
-        frame.addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosing(WindowEvent e) {
-                if (chatClient != null) {
-                    chatClient.stop();
-                }
-                frame.dispose();
-                System.exit(0);
-            }
-        });
+        // 直接关闭：点 X 即退出应用；退出前的 LOGOUT/资源清理由构造函数里的 JVM 关闭钩子负责
+        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setSize(860, 620);
         frame.setLocationRelativeTo(null);
         frame.setLayout(new BorderLayout());
