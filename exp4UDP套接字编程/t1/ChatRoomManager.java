@@ -128,4 +128,24 @@ public class ChatRoomManager {
         ChatRoom room = rooms.get(roomId);
         return room != null && room.getMembers().contains(username);
     }
+
+    /**
+     * 将用户从所有聊天室中移除（用户注销时调用）
+     * @return 实际退出的房间数量
+     */
+    public int removeUserFromAllRooms(String username) {
+        int count = 0;
+        Iterator<Map.Entry<String, ChatRoom>> it = rooms.entrySet().iterator();
+        while (it.hasNext()) {
+            ChatRoom room = it.next().getValue();
+            if (room.removeMember(username)) {
+                count++;
+                // 房间无人时自动销毁
+                if (room.size() == 0) {
+                    it.remove();
+                }
+            }
+        }
+        return count;
+    }
 }

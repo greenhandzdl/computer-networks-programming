@@ -1,6 +1,5 @@
 import java.io.*;
 import java.net.*;
-import java.text.SimpleDateFormat;
 import java.util.*;
 
 /**
@@ -9,11 +8,12 @@ import java.util.*;
  *
  * 功能：
  * 1. 用户注册、身份验证、注销
- * 2. 加入聊天室（本地维护房间列表，群聊/私聊由服务器转发）
- * 3. 文字通信：群聊（/all 消息）和私聊（/msg 用户名 消息）
- * 4. 聊天记录保存（由服务器端保存，客户端可用 /history 查看）
+ * 2. 聊天室管理（/newroom /join /leave /delroom /rooms，全部通过服务器执行）
+ * 3. 文字通信：群聊、私聊（/msg）、聊天室消息（/room 房间名 内容）
+ * 4. 历史记录查询（/history 日期|好友名|room:房间名，由服务器端 ChatHistory 提供）
  *
  * 客户端使用两个线程：一个负责接收服务器广播，一个负责读取用户命令行输入。
+ * handleCommand() 为公共命令入口，命令行界面与 GUI 界面共用。
  */
 public class ChatClient {
 
@@ -23,17 +23,21 @@ public class ChatClient {
     private int serverPort;
     private DatagramSocket socket;
     private String username;
-    private volatile boolean running;
+    volatile boolean running;
 
-    /** 已加入的聊天室（本地维护） */
+    /** 已加入的聊天室（本地缓存，以服务器响应为准同步） */
     private final Set<String> joinedRooms = new LinkedHashSet<>();
 
     /** 消息显示区域回调（可为 null，表示纯命令行） */
     private MessageListener listener;
 
     public interface MessageListener {
+        /** 收到聊天消息（群聊/私聊/聊天室消息） */
         void onMessage(ChatMessage msg);
+        /** 收到系统/状态文本 */
         void onSystem(String text);
+        /** 收到在线用户列表（用于填充私聊下拉框等） */
+        default void onUserList(List<String> users) {}
     }
 
     public ChatClient(String serverHost, int serverPort, String username) {
@@ -47,7 +51,7 @@ public class ChatClient {
     }
 
     /**
-     * 启动客户端：先完成登录，再开启接收线程与输入线程
+     * 启动客户端：先完成登录，再开启接收线程
      */
     public boolean start(String password) {
         try {
@@ -110,21 +114,90 @@ public class ChatClient {
     private void handleIncoming(ChatMessage msg) {
         switch (msg.getCommand()) {
             case ChatMessage.CMD_PUBLIC:
-                if (listener != null) listener.onMessage(msg);
-                else System.out.println("[群聊] " + msg.toString());
-                break;
             case ChatMessage.CMD_PRIVATE:
+            case ChatMessage.CMD_ROOM_MSG:
                 if (listener != null) listener.onMessage(msg);
-                else System.out.println("[私聊] " + msg.toString());
+                else System.out.println(formatChat(msg));
                 break;
+
             case ChatMessage.CMD_USERLIST:
-            case ChatMessage.CMD_LOGIN_OK:
-            case ChatMessage.CMD_LOGOUT:
+                // 内容为逗号分隔的用户名列表
+                List<String> users = parseUserList(msg.getContent());
+                if (listener != null) listener.onUserList(users);
+                String display = "在线用户: " + (users.isEmpty() ? "无" : String.join(", ", users));
+                if (listener != null) listener.onSystem(display);
+                else System.out.println("[系统] " + display);
+                break;
+
+            case ChatMessage.CMD_ROOM_OK:
+            case ChatMessage.CMD_ROOM_FAIL:
+            case ChatMessage.CMD_ROOM_LIST:
+            case ChatMessage.CMD_SYSTEM:
+                // 聊天室操作成功后同步本地缓存
+                if (ChatMessage.CMD_ROOM_OK.equals(msg.getCommand())) {
+                    syncJoinedRoomsFromMessage(msg);
+                }
                 if (listener != null) listener.onSystem(msg.getContent());
                 else System.out.println("[系统] " + msg.getContent());
                 break;
+
+            case ChatMessage.CMD_HISTORY:
+                String title = "===== 历史记录 =====\\n";
+                if (listener != null) listener.onSystem(title + msg.getContent());
+                else System.out.println(title + msg.getContent());
+                break;
+
+            case ChatMessage.CMD_LOGIN_OK:
+            case ChatMessage.CMD_LOGOUT:
+            case ChatMessage.CMD_LOGIN_FAIL:
+                if (listener != null) listener.onSystem(msg.getContent());
+                else System.out.println("[系统] " + msg.getContent());
+                break;
+
             default:
                 break;
+        }
+    }
+
+    private String formatChat(ChatMessage msg) {
+        String prefix;
+        switch (msg.getCommand()) {
+            case ChatMessage.CMD_PRIVATE:
+                prefix = "[私聊] ";
+                break;
+            case ChatMessage.CMD_ROOM_MSG:
+                prefix = "[房间:" + msg.getReceiver() + "] ";
+                break;
+            default:
+                prefix = "[群聊] ";
+                break;
+        }
+        return prefix + msg.toString();
+    }
+
+    /** 解析逗号分隔的用户名列表 */
+    private List<String> parseUserList(String content) {
+        List<String> users = new ArrayList<>();
+        if (content == null || content.trim().isEmpty()) {
+            return users;
+        }
+        for (String s : content.split(",")) {
+            String t = s.trim();
+            if (!t.isEmpty()) users.add(t);
+        }
+        return users;
+    }
+
+    /** 根据服务器响应同步本地已加入房间缓存（简单起见以服务器 ROOM_OK 文本为准） */
+    private void syncJoinedRoomsFromMessage(ChatMessage msg) {
+        String content = msg.getContent();
+        if (content == null) return;
+        if (content.startsWith("已加入聊天室: ")) {
+            joinedRooms.add(content.substring("已加入聊天室: ".length()));
+        } else if (content.startsWith("已退出聊天室: ")) {
+            joinedRooms.remove(content.substring("已退出聊天室: ".length()));
+        } else if (content.startsWith("已创建聊天室: ")) {
+            joinedRooms.add(content.substring("已创建聊天室: ".length()));
         }
     }
 
@@ -132,19 +205,52 @@ public class ChatClient {
 
     /** 发送群聊消息 */
     public void sendPublic(String content) {
-        ChatMessage msg = new ChatMessage(ChatMessage.CMD_PUBLIC, username, "ALL", content);
-        send(msg);
+        send(new ChatMessage(ChatMessage.CMD_PUBLIC, username, "ALL", content));
     }
 
     /** 发送私聊消息 */
     public void sendPrivate(String targetUser, String content) {
-        ChatMessage msg = new ChatMessage(ChatMessage.CMD_PRIVATE, username, targetUser, content);
-        send(msg);
+        send(new ChatMessage(ChatMessage.CMD_PRIVATE, username, targetUser, content));
+    }
+
+    /** 发送聊天室消息 */
+    public void sendRoom(String roomName, String content) {
+        send(new ChatMessage(ChatMessage.CMD_ROOM_MSG, username, roomName, content));
     }
 
     /** 请求在线用户列表 */
     public void requestUserList() {
         send(new ChatMessage(ChatMessage.CMD_USERLIST, username, null, null));
+    }
+
+    /** 创建聊天室 */
+    public void createRoom(String roomName) {
+        send(new ChatMessage(ChatMessage.CMD_CREATE_ROOM, username, null, roomName));
+    }
+
+    /** 加入聊天室 */
+    public void joinRoom(String roomName) {
+        send(new ChatMessage(ChatMessage.CMD_JOIN_ROOM, username, null, roomName));
+    }
+
+    /** 退出聊天室 */
+    public void leaveRoom(String roomName) {
+        send(new ChatMessage(ChatMessage.CMD_LEAVE_ROOM, username, null, roomName));
+    }
+
+    /** 删除聊天室（仅房主） */
+    public void deleteRoom(String roomName) {
+        send(new ChatMessage(ChatMessage.CMD_DELETE_ROOM, username, null, roomName));
+    }
+
+    /** 查询聊天室列表 */
+    public void requestRoomList() {
+        send(new ChatMessage(ChatMessage.CMD_ROOM_LIST, username, null, null));
+    }
+
+    /** 查询历史记录（query: 日期 2026-12-20 / 好友名 / room:房间名） */
+    public void requestHistory(String query) {
+        send(new ChatMessage(ChatMessage.CMD_HISTORY, username, null, query));
     }
 
     /** 底层发送 */
@@ -155,6 +261,10 @@ public class ChatClient {
             oos.writeObject(msg);
             oos.flush();
             byte[] data = bos.toByteArray();
+            if (data.length > MAX_PACKET_SIZE) {
+                System.err.println("报文过大 (" + data.length + " 字节)，请缩短内容");
+                return;
+            }
             DatagramPacket packet = new DatagramPacket(data, data.length,
                     InetAddress.getByName(serverHost), serverPort);
             socket.send(packet);
@@ -186,18 +296,73 @@ public class ChatClient {
         return null;
     }
 
-    // ============ 聊天室本地管理 ============
-
-    public boolean joinRoom(String roomName) {
-        return joinedRooms.add(roomName);
-    }
-
-    public boolean leaveRoom(String roomName) {
-        return joinedRooms.remove(roomName);
-    }
+    // ============ 聊天室本地状态 ============
 
     public Set<String> getJoinedRooms() {
         return Collections.unmodifiableSet(joinedRooms);
+    }
+
+    // ============ 公共命令入口（命令行与 GUI 共用） ============
+
+    /**
+     * 解析并执行一行命令。
+     * 以 "/" 开头为命令，否则视为群聊消息。
+     * @return true 表示已退出
+     */
+    public boolean handleCommand(String line) {
+        if (line == null) return false;
+        line = line.trim();
+        if (line.isEmpty()) return false;
+
+        if (line.equals("/quit")) {
+            stop();
+            return true;
+        } else if (line.startsWith("/msg ")) {
+            String rest = line.substring(5).trim();
+            int sp = rest.indexOf(' ');
+            if (sp < 0) {
+                emit("用法: /msg 用户名 内容");
+                return false;
+            }
+            sendPrivate(rest.substring(0, sp), rest.substring(sp + 1));
+        } else if (line.startsWith("/newroom ")) {
+            createRoom(line.substring(9).trim());
+        } else if (line.startsWith("/join ")) {
+            joinRoom(line.substring(6).trim());
+        } else if (line.startsWith("/leave ")) {
+            leaveRoom(line.substring(7).trim());
+        } else if (line.startsWith("/delroom ")) {
+            deleteRoom(line.substring(9).trim());
+        } else if (line.equals("/rooms")) {
+            requestRoomList();
+        } else if (line.startsWith("/room ")) {
+            String rest = line.substring(6).trim();
+            int sp = rest.indexOf(' ');
+            if (sp < 0) {
+                emit("用法: /room 房间名 内容");
+                return false;
+            }
+            sendRoom(rest.substring(0, sp), rest.substring(sp + 1));
+        } else if (line.startsWith("/history")) {
+            String query = line.substring("/history".length()).trim();
+            if (query.isEmpty()) {
+                emit("用法: /history 日期(如2026-12-20) | 好友名 | room:房间名");
+                return false;
+            }
+            requestHistory(query);
+        } else if (line.equals("/users")) {
+            requestUserList();
+        } else if (line.startsWith("/")) {
+            emit("未知命令: " + line);
+        } else {
+            sendPublic(line);
+        }
+        return false;
+    }
+
+    private void emit(String text) {
+        if (listener != null) listener.onSystem(text);
+        else System.out.println("[提示] " + text);
     }
 
     // ============ 主程序入口：纯命令行交互 ============
@@ -221,50 +386,28 @@ public class ChatClient {
         }
 
         System.out.println("命令说明：");
-        System.out.println("  直接输入文字          -> 群聊");
-        System.out.println("  /msg 用户名 内容      -> 私聊");
-        System.out.println("  /join 房间名          -> 加入聊天室");
-        System.out.println("  /leave 房间名         -> 退出聊天室");
-        System.out.println("  /users                -> 查看在线用户");
-        System.out.println("  /quit                 -> 退出");
+        System.out.println("  直接输入文字            -> 群聊");
+        System.out.println("  /msg 用户名 内容        -> 私聊");
+        System.out.println("  /newroom 房间名         -> 创建聊天室");
+        System.out.println("  /join 房间名            -> 加入聊天室");
+        System.out.println("  /leave 房间名           -> 退出聊天室");
+        System.out.println("  /delroom 房间名         -> 删除聊天室（仅房主）");
+        System.out.println("  /rooms                  -> 查看聊天室列表");
+        System.out.println("  /room 房间名 内容       -> 向聊天室发言");
+        System.out.println("  /history 日期|好友|room:房间 -> 查询历史记录");
+        System.out.println("  /users                  -> 查看在线用户");
+        System.out.println("  /quit                   -> 退出");
 
         while (client.running) {
             System.out.print(">");
-            String line = scanner.nextLine();
-            if (line == null || line.trim().isEmpty()) continue;
-            line = line.trim();
-
-            if (line.equals("/quit")) {
-                client.stop();
+            String line;
+            try {
+                line = scanner.nextLine();
+            } catch (NoSuchElementException e) {
                 break;
-            } else if (line.startsWith("/msg ")) {
-                String rest = line.substring(5).trim();
-                int sp = rest.indexOf(' ');
-                if (sp < 0) {
-                    System.out.println("用法: /msg 用户名 内容");
-                    continue;
-                }
-                String target = rest.substring(0, sp);
-                String content = rest.substring(sp + 1);
-                client.sendPrivate(target, content);
-            } else if (line.startsWith("/join ")) {
-                String room = line.substring(6).trim();
-                if (client.joinRoom(room)) {
-                    System.out.println("已加入聊天室: " + room);
-                } else {
-                    System.out.println("已在聊天室: " + room);
-                }
-            } else if (line.startsWith("/leave ")) {
-                String room = line.substring(7).trim();
-                if (client.leaveRoom(room)) {
-                    System.out.println("已退出聊天室: " + room);
-                } else {
-                    System.out.println("未在聊天室: " + room);
-                }
-            } else if (line.equals("/users")) {
-                client.requestUserList();
-            } else {
-                client.sendPublic(line);
+            }
+            if (client.handleCommand(line)) {
+                break;
             }
         }
         System.out.println("已退出聊天。");

@@ -18,8 +18,19 @@ public class ChatMessage implements Serializable {
     public static final String CMD_LOGOUT = "LOGOUT";     // 注销
     public static final String CMD_PUBLIC = "PUBLIC";     // 群聊
     public static final String CMD_PRIVATE = "PRIVATE";   // 私聊
-    public static final String CMD_USERLIST = "USERLIST"; // 在线用户列表广播
-    public static final String CMD_HISTORY = "HISTORY";   // 历史记录查询响应
+    public static final String CMD_USERLIST = "USERLIST"; // 在线用户列表（内容为逗号分隔用户名）
+    public static final String CMD_HISTORY = "HISTORY";   // 历史记录查询（请求与响应）
+
+    // 聊天室管理命令
+    public static final String CMD_CREATE_ROOM = "CREATE_ROOM"; // 创建聊天室（content=房间名）
+    public static final String CMD_JOIN_ROOM = "JOIN_ROOM";     // 加入聊天室（content=房间名）
+    public static final String CMD_LEAVE_ROOM = "LEAVE_ROOM";   // 退出聊天室（content=房间名）
+    public static final String CMD_DELETE_ROOM = "DELETE_ROOM"; // 删除聊天室（content=房间名，仅房主）
+    public static final String CMD_ROOM_LIST = "ROOM_LIST";     // 查询聊天室列表
+    public static final String CMD_ROOM_MSG = "ROOM_MSG";       // 聊天室消息（receiver=房间名）
+    public static final String CMD_ROOM_OK = "ROOM_OK";         // 聊天室操作成功
+    public static final String CMD_ROOM_FAIL = "ROOM_FAIL";     // 聊天室操作失败
+    public static final String CMD_SYSTEM = "SYSTEM";           // 服务器系统通知
 
     private String command;   // 命令类型
     private String sender;    // 发送者用户名

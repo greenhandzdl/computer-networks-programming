@@ -1,6 +1,7 @@
 import java.io.*;
 import java.net.*;
-import java.util.Arrays;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 实验四：UDP 套接字编程
@@ -8,9 +9,9 @@ import java.util.Arrays;
  *
  * 负责：
  * 1. 用户管理（注册/身份验证/注销）
- * 2. 聊天室管理（建立/删除/加入）
- * 3. 文字通信（群聊/私聊转发）
- * 4. 聊天记录保存（委托 ChatHistory）
+ * 2. 聊天室管理（建立/删除/加入/退出/列表）—— 委托 ChatRoomManager
+ * 3. 文字通信（群聊/私聊/聊天室消息转发）
+ * 4. 聊天记录保存与查询（委托 ChatHistory，支持按日期/好友/房间查询）
  *
  * 协议：客户端把 ChatMessage 对象序列化为字节数组，通过 DatagramPacket 发送；
  * 服务器处理后同样序列化响应返回。
@@ -18,7 +19,7 @@ import java.util.Arrays;
 public class ChatServer {
 
     private static final int PORT = 9877;
-    /** 单个 UDP 报文允许的最大长度（见思考题2：不超过 8KB） */
+    /** 单个 UDP 报文允许的最大长度（不建议超过 8KB，避免 IP 分片） */
     private static final int MAX_PACKET_SIZE = 8192;
 
     private final int port;
@@ -30,7 +31,7 @@ public class ChatServer {
     private final ChatHistory chatHistory;
 
     /** 记录每个用户地址: username -> SocketAddress */
-    private final java.util.Map<String, SocketAddress> userAddresses = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, SocketAddress> userAddresses = new ConcurrentHashMap<>();
 
     public ChatServer(int port) {
         this.port = port;
@@ -105,6 +106,22 @@ public class ChatServer {
                 return handlePrivate(msg, from);
             case ChatMessage.CMD_USERLIST:
                 return handleUserList(msg, from);
+            // ---- 聊天室管理 ----
+            case ChatMessage.CMD_CREATE_ROOM:
+                return handleCreateRoom(msg, from);
+            case ChatMessage.CMD_JOIN_ROOM:
+                return handleJoinRoom(msg, from);
+            case ChatMessage.CMD_LEAVE_ROOM:
+                return handleLeaveRoom(msg, from);
+            case ChatMessage.CMD_DELETE_ROOM:
+                return handleDeleteRoom(msg, from);
+            case ChatMessage.CMD_ROOM_LIST:
+                return handleRoomList(msg, from);
+            case ChatMessage.CMD_ROOM_MSG:
+                return handleRoomMsg(msg, from);
+            // ---- 历史记录查询 ----
+            case ChatMessage.CMD_HISTORY:
+                return handleHistory(msg, from);
             default:
                 return null;
         }
@@ -136,13 +153,14 @@ public class ChatServer {
     }
 
     /**
-     * 注销
+     * 注销：同时从所有聊天室中移除
      */
     private ChatMessage handleLogout(ChatMessage msg, SocketAddress from) {
         String username = msg.getSender();
+        int rooms = roomManager.removeUserFromAllRooms(username);
         userManager.logout(username);
         userAddresses.remove(username);
-        System.out.println("用户下线: " + username);
+        System.out.println("用户下线: " + username + "（退出 " + rooms + " 个聊天室）");
         broadcastUserList();
         return new ChatMessage(ChatMessage.CMD_LOGOUT, "server", username, "已注销");
     }
@@ -151,14 +169,12 @@ public class ChatServer {
      * 群聊：转发给所有在线用户（除发送者外）
      */
     private ChatMessage handlePublic(ChatMessage msg, SocketAddress from) {
-        // 刷新心跳
         userManager.touch(msg.getSender());
-        // 保存历史
         chatHistory.save(msg);
         System.out.println(msg);
 
         String content = msg.getContent();
-        for (java.util.Map.Entry<String, SocketAddress> e : userAddresses.entrySet()) {
+        for (Map.Entry<String, SocketAddress> e : userAddresses.entrySet()) {
             if (!e.getKey().equals(msg.getSender())) {
                 ChatMessage forward = new ChatMessage(ChatMessage.CMD_PUBLIC, msg.getSender(), "ALL", content);
                 send(forward, e.getValue());
@@ -187,16 +203,11 @@ public class ChatServer {
     }
 
     /**
-     * 查询在线用户列表
+     * 查询在线用户列表（内容为逗号分隔的用户名，便于客户端解析填充界面）
      */
     private ChatMessage handleUserList(ChatMessage msg, SocketAddress from) {
-        StringBuilder sb = new StringBuilder();
-        for (String u : userManager.getOnlineUserList()) {
-            if (sb.length() > 0) sb.append(", ");
-            sb.append(u);
-        }
         return new ChatMessage(ChatMessage.CMD_USERLIST, "server", msg.getSender(),
-                "在线用户: " + (sb.length() == 0 ? "无" : sb.toString()));
+                String.join(", ", userManager.getOnlineUserList()));
     }
 
     /**
@@ -206,16 +217,161 @@ public class ChatServer {
         if (userAddresses.isEmpty()) {
             return;
         }
-        StringBuilder sb = new StringBuilder();
-        for (String u : userManager.getOnlineUserList()) {
-            if (sb.length() > 0) sb.append(", ");
-            sb.append(u);
-        }
-        ChatMessage update = new ChatMessage(ChatMessage.CMD_USERLIST, "server", "ALL",
-                "在线用户: " + (sb.length() == 0 ? "无" : sb.toString()));
+        String names = String.join(", ", userManager.getOnlineUserList());
+        ChatMessage update = new ChatMessage(ChatMessage.CMD_USERLIST, "server", "ALL", names);
         for (SocketAddress addr : userAddresses.values()) {
             send(update, addr);
         }
+    }
+
+    // ==================== 聊天室管理 ====================
+
+    /**
+     * 创建聊天室
+     */
+    private ChatMessage handleCreateRoom(ChatMessage msg, SocketAddress from) {
+        String roomName = msg.getContent();
+        if (roomName == null || roomName.trim().isEmpty()) {
+            return roomFail(msg.getSender(), "聊天室名不能为空");
+        }
+        roomName = roomName.trim();
+        if (roomManager.findRoomByName(roomName) != null) {
+            return roomFail(msg.getSender(), "聊天室已存在: " + roomName);
+        }
+        ChatRoomManager.ChatRoom room = roomManager.createRoom(roomName, msg.getSender());
+        System.out.println("创建聊天室: " + roomName + "（房主: " + msg.getSender() + "）");
+        return new ChatMessage(ChatMessage.CMD_ROOM_OK, "server", msg.getSender(),
+                "已创建聊天室: " + room.getRoomName());
+    }
+
+    /**
+     * 加入聊天室
+     */
+    private ChatMessage handleJoinRoom(ChatMessage msg, SocketAddress from) {
+        String roomName = msg.getContent();
+        ChatRoomManager.ChatRoom room = roomName == null ? null : roomManager.findRoomByName(roomName.trim());
+        if (room == null) {
+            return roomFail(msg.getSender(), "聊天室不存在: " + roomName);
+        }
+        roomManager.joinRoom(room.getRoomId(), msg.getSender());
+        System.out.println(msg.getSender() + " 加入聊天室: " + room.getRoomName());
+        // 通知房间内其他成员
+        notifyRoomMembers(room, "用户 " + msg.getSender() + " 加入了聊天室");
+        return new ChatMessage(ChatMessage.CMD_ROOM_OK, "server", msg.getSender(),
+                "已加入聊天室: " + room.getRoomName());
+    }
+
+    /**
+     * 退出聊天室
+     */
+    private ChatMessage handleLeaveRoom(ChatMessage msg, SocketAddress from) {
+        String roomName = msg.getContent();
+        ChatRoomManager.ChatRoom room = roomName == null ? null : roomManager.findRoomByName(roomName.trim());
+        if (room == null) {
+            return roomFail(msg.getSender(), "聊天室不存在: " + roomName);
+        }
+        if (!roomManager.isMember(room.getRoomId(), msg.getSender())) {
+            return roomFail(msg.getSender(), "你不在聊天室 [" + room.getRoomName() + "] 中");
+        }
+        roomManager.leaveRoom(room.getRoomId(), msg.getSender());
+        System.out.println(msg.getSender() + " 退出聊天室: " + room.getRoomName());
+        notifyRoomMembers(room, "用户 " + msg.getSender() + " 退出了聊天室");
+        return new ChatMessage(ChatMessage.CMD_ROOM_OK, "server", msg.getSender(),
+                "已退出聊天室: " + room.getRoomName());
+    }
+
+    /**
+     * 删除聊天室（仅房主）
+     */
+    private ChatMessage handleDeleteRoom(ChatMessage msg, SocketAddress from) {
+        String roomName = msg.getContent();
+        ChatRoomManager.ChatRoom room = roomName == null ? null : roomManager.findRoomByName(roomName.trim());
+        if (room == null) {
+            return roomFail(msg.getSender(), "聊天室不存在: " + roomName);
+        }
+        if (!roomManager.deleteRoom(room.getRoomId(), msg.getSender())) {
+            return roomFail(msg.getSender(), "删除失败：只有房主 [" + room.getOwner() + "] 才能删除");
+        }
+        System.out.println("删除聊天室: " + roomName + "（操作者: " + msg.getSender() + "）");
+        return new ChatMessage(ChatMessage.CMD_ROOM_OK, "server", msg.getSender(),
+                "已删除聊天室: " + roomName);
+    }
+
+    /**
+     * 查询聊天室列表
+     */
+    private ChatMessage handleRoomList(ChatMessage msg, SocketAddress from) {
+        List<ChatRoomManager.ChatRoom> rooms = roomManager.listRooms();
+        if (rooms.isEmpty()) {
+            return new ChatMessage(ChatMessage.CMD_ROOM_LIST, "server", msg.getSender(), "（暂无聊天室）");
+        }
+        StringBuilder sb = new StringBuilder();
+        for (ChatRoomManager.ChatRoom room : rooms) {
+            if (sb.length() > 0) sb.append(" | ");
+            sb.append(room.getRoomName())
+              .append("（房主: ").append(room.getOwner())
+              .append("，成员: ").append(room.size()).append(" 人）");
+        }
+        return new ChatMessage(ChatMessage.CMD_ROOM_LIST, "server", msg.getSender(), sb.toString());
+    }
+
+    /**
+     * 聊天室消息：仅转发给房间成员（除发送者外），并保存历史
+     */
+    private ChatMessage handleRoomMsg(ChatMessage msg, SocketAddress from) {
+        String roomName = msg.getReceiver();
+        ChatRoomManager.ChatRoom room = roomName == null ? null : roomManager.findRoomByName(roomName.trim());
+        if (room == null) {
+            return roomFail(msg.getSender(), "聊天室不存在: " + roomName);
+        }
+        if (!roomManager.isMember(room.getRoomId(), msg.getSender())) {
+            return roomFail(msg.getSender(), "你不在聊天室 [" + room.getRoomName() + "] 中，无法发言");
+        }
+        userManager.touch(msg.getSender());
+
+        // 保存历史（复用 PUBLIC + receiver=房间名 的归档规则 -> ROOM:房间名/日期.log）
+        chatHistory.save(new ChatMessage(ChatMessage.CMD_PUBLIC, msg.getSender(), room.getRoomName(), msg.getContent()));
+        System.out.println("[房间:" + room.getRoomName() + "] " + msg);
+
+        // 转发给房间内其他成员
+        for (String member : roomManager.getRoomMembers(room.getRoomId())) {
+            if (member.equals(msg.getSender())) continue;
+            SocketAddress addr = userAddresses.get(member);
+            if (addr != null) {
+                ChatMessage forward = new ChatMessage(ChatMessage.CMD_ROOM_MSG,
+                        msg.getSender(), room.getRoomName(), msg.getContent());
+                send(forward, addr);
+            }
+        }
+        return null;
+    }
+
+    private ChatMessage roomFail(String toUser, String reason) {
+        return new ChatMessage(ChatMessage.CMD_ROOM_FAIL, "server", toUser, reason);
+    }
+
+    /**
+     * 向房间成员广播系统通知（如有人加入/退出）
+     */
+    private void notifyRoomMembers(ChatRoomManager.ChatRoom room, String text) {
+        for (String member : roomManager.getRoomMembers(room.getRoomId())) {
+            SocketAddress addr = userAddresses.get(member);
+            if (addr != null) {
+                send(new ChatMessage(ChatMessage.CMD_SYSTEM, "server", member, text), addr);
+            }
+        }
+    }
+
+    // ==================== 历史记录 ====================
+
+    /**
+     * 历史记录查询：支持 日期（2026-12-20）、好友名、room:房间名
+     */
+    private ChatMessage handleHistory(ChatMessage msg, SocketAddress from) {
+        String query = msg.getContent();
+        String result = chatHistory.query(query);
+        System.out.println("用户 " + msg.getSender() + " 查询历史: " + query);
+        return new ChatMessage(ChatMessage.CMD_HISTORY, "server", msg.getSender(), result);
     }
 
     /**
