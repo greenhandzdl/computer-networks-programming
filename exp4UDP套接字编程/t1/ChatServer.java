@@ -11,6 +11,15 @@ public class ChatServer {
 
     private static final int MAX_PACKET_SIZE = 8192;
 
+    /** 默认用户超时：超过此时长无心跳/消息则视为离线并清理（可经 -Dchat.user.timeout.ms 覆盖） */
+    private static final long DEFAULT_USER_TIMEOUT_MS = Long.getLong("chat.user.timeout.ms", 45000L);
+
+    /** 默认清理线程检查间隔（可经 -Dchat.janitor.interval.ms 覆盖） */
+    private static final long DEFAULT_JANITOR_INTERVAL_MS = Long.getLong("chat.janitor.interval.ms", 10000L);
+
+    private final long userTimeoutMs;
+    private final long janitorIntervalMs;
+
     private final int port;
     private DatagramSocket socket;
     private volatile boolean running;
@@ -24,7 +33,14 @@ public class ChatServer {
     private final CountDownLatch startedLatch = new CountDownLatch(1);
 
     public ChatServer(int port) {
+        this(port, DEFAULT_USER_TIMEOUT_MS, DEFAULT_JANITOR_INTERVAL_MS);
+    }
+
+    /** 可指定超时/清理间隔（便于测试用短超时快速验证僵尸清理） */
+    public ChatServer(int port, long userTimeoutMs, long janitorIntervalMs) {
         this.port = port;
+        this.userTimeoutMs = userTimeoutMs;
+        this.janitorIntervalMs = janitorIntervalMs;
         this.chatHistory = new ChatHistory("chat_history");
     }
 
@@ -41,6 +57,10 @@ public class ChatServer {
         running = true;
         System.out.println("UDP 聊天服务器已启动，监听端口 " + port);
         startedLatch.countDown();
+
+        Thread janitor = new Thread(this::janitorLoop, "ChatServer-Janitor");
+        janitor.setDaemon(true);
+        janitor.start();
 
         try {
             byte[] buffer = new byte[MAX_PACKET_SIZE];
@@ -105,6 +125,8 @@ public class ChatServer {
                 return handlePrivate(msg, from);
             case USERLIST:
                 return handleUserList(msg, from);
+            case HEARTBEAT:
+                return handleHeartbeat(msg, from);
 
             case CREATE_ROOM:
                 return handleCreateRoom(msg, from);
@@ -193,6 +215,43 @@ public class ChatServer {
                 String.join(", ", userManager.getOnlineUserList()));
     }
 
+    /** 心跳：仅刷新该用户的活跃时间，无需应答 */
+    private ChatMessage handleHeartbeat(ChatMessage msg, SocketAddress from) {
+        userManager.touch(msg.getSender());
+        return null;
+    }
+
+    /** 清理线程：周期性移除超时（心跳丢失）的用户，避免在线列表残留僵尸 */
+    private void janitorLoop() {
+        while (running) {
+            try {
+                Thread.sleep(janitorIntervalMs);
+            } catch (InterruptedException e) {
+                break;
+            }
+            if (!running) break;
+            try {
+                removeTimedOutUsers();
+            } catch (Exception e) {
+                // 单轮清理失败不影响后续
+            }
+        }
+    }
+
+    private void removeTimedOutUsers() {
+        List<String> timedOut = userManager.getTimedOutUsers(userTimeoutMs);
+        if (timedOut.isEmpty()) {
+            return;
+        }
+        for (String username : timedOut) {
+            roomManager.removeUserFromAllRooms(username);
+            userManager.logout(username);
+            userAddresses.remove(username);
+            System.out.println("用户超时下线（心跳丢失）: " + username);
+        }
+        broadcastUserList();
+    }
+
     private void broadcastUserList() {
         if (userAddresses.isEmpty()) {
             return;
@@ -226,6 +285,9 @@ public class ChatServer {
         ChatRoomManager.ChatRoom room = roomName == null ? null : roomManager.findRoomByName(roomName.trim());
         if (room == null) {
             return roomFail(msg.getSender(), "聊天室不存在: " + roomName);
+        }
+        if (roomManager.isMember(room.getRoomId(), msg.getSender())) {
+            return roomFail(msg.getSender(), "你已经在聊天室 [" + room.getRoomName() + "] 中，无需重复加入");
         }
         roomManager.joinRoom(room.getRoomId(), msg.getSender());
         System.out.println(msg.getSender() + " 加入聊天室: " + room.getRoomName());

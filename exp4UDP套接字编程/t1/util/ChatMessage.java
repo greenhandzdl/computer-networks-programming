@@ -22,7 +22,8 @@ public class ChatMessage implements Serializable {
         ROOM_MSG,
         ROOM_OK,
         ROOM_FAIL,
-        SYSTEM
+        SYSTEM,
+        HEARTBEAT
     }
 
     private Command command;

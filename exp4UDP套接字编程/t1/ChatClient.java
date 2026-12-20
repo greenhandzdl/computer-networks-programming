@@ -21,6 +21,9 @@ public class ChatClient {
 
     private MessageListener listener;
 
+    /** 心跳间隔（毫秒）：定期向服务器报到，避免被当作僵尸连接清理；可经 setter 调整（便于测试/调优） */
+    private volatile long heartbeatIntervalMs = Long.getLong("chat.heartbeat.interval.ms", 10000L);
+
     public interface MessageListener {
         void onMessage(ChatMessage msg);
 
@@ -37,6 +40,10 @@ public class ChatClient {
 
     public void setMessageListener(MessageListener listener) {
         this.listener = listener;
+    }
+
+    public void setHeartbeatIntervalMs(long heartbeatIntervalMs) {
+        this.heartbeatIntervalMs = heartbeatIntervalMs;
     }
 
     public boolean start(String password) {
@@ -78,6 +85,10 @@ public class ChatClient {
             Thread receiver = new Thread(this::receiveLoop, "ChatClient-Receiver");
             receiver.setDaemon(true);
             receiver.start();
+
+            Thread heartbeat = new Thread(this::heartbeatLoop, "ChatClient-Heartbeat");
+            heartbeat.setDaemon(true);
+            heartbeat.start();
 
             requestUserList();
             return true;
@@ -123,6 +134,23 @@ public class ChatClient {
                 continue;
             }
             handleIncoming(msg);
+        }
+    }
+
+    /** 心跳线程：定期发送 HEARTBEAT，让服务器知道自己仍在线（否则会被超时清理） */
+    private void heartbeatLoop() {
+        while (running) {
+            try {
+                Thread.sleep(heartbeatIntervalMs);
+            } catch (InterruptedException e) {
+                break;
+            }
+            if (!running) break;
+            try {
+                send(new ChatMessage(ChatMessage.Command.HEARTBEAT, username, null, null));
+            } catch (Exception e) {
+                break;
+            }
         }
     }
 

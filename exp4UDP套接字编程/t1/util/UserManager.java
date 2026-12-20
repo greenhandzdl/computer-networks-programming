@@ -93,6 +93,20 @@ public class UserManager {
         }
     }
 
+    /** 返回在线但已超时（最近一次活跃距今超过 timeoutMs）的用户名，供服务端清理僵尸连接 */
+    public List<String> getTimedOutUsers(long timeoutMs) {
+        synchronized (lock) {
+            List<String> timedOut = new ArrayList<>();
+            long now = System.currentTimeMillis();
+            for (User u : onlineUsers.values()) {
+                if (u.isOnline() && now - u.getLastActiveTime() > timeoutMs) {
+                    timedOut.add(u.getUsername());
+                }
+            }
+            return timedOut;
+        }
+    }
+
     public void touch(String username) {
         synchronized (lock) {
             User user = onlineUsers.get(username);
