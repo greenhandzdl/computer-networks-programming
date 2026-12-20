@@ -3,17 +3,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
-/**
- * 实验四：并发与资源安全测试
- *
- * 验证本轮并发/资源修复：
- * 1. ChatRoomManager.createRoomIfAbsent 并发同名创建只允许一个成功（原子 check-then-create）
- * 2. ChatRoomManager 高并发 join/leave/批量退出：无异常、状态一致（锁 + 并发集合）
- * 3. ChatClient 多线程并发 send 与并发 stop()：无死锁、干净关闭（send/stop 互斥）
- * 4. 序列化往返正确性（try-with-resources 关闭 ObjectOutputStream 后数据完整）
- */
 public class ConcurrencyTest {
-
     private static int passed = 0, failed = 0;
 
     public static void main(String[] args) throws Exception {
@@ -32,13 +22,12 @@ public class ConcurrencyTest {
         else { failed++; System.out.println("[FAIL] " + name); }
     }
 
-    /** 测试0：序列化往返（验证 try-with-resources 关闭流后数据仍完整） */
     private static void testSerializationRoundTrip() throws Exception {
         ChatMessage original = new ChatMessage(ChatMessage.Command.PUBLIC, "alice", "ALL", "你好🎉测试");
         java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
         try (java.io.ObjectOutputStream oos = new java.io.ObjectOutputStream(bos)) {
             oos.writeObject(original);
-        } // close 即 flush
+        }
         byte[] data = bos.toByteArray();
         try (java.io.ObjectInputStream ois = new java.io.ObjectInputStream(
                 new java.io.ByteArrayInputStream(data))) {
@@ -50,7 +39,6 @@ public class ConcurrencyTest {
         }
     }
 
-    /** 测试1：并发同名建房，只允许一个成功 */
     private static void testCreateRoomIfAbsentAtomic() throws Exception {
         ChatRoomManager mgr = new ChatRoomManager();
         int n = 64;
@@ -76,7 +64,6 @@ public class ConcurrencyTest {
         check("同名房间只存在 1 个 (实际 " + sameName + ")", sameName == 1);
     }
 
-    /** 测试2：高并发 join/leave/批量退出，无异常且状态一致 */
     private static void testRoomManagerConcurrentOps() throws Exception {
         ChatRoomManager mgr = new ChatRoomManager();
         ChatRoomManager.ChatRoom room = mgr.createRoom("stress", "owner");
@@ -120,7 +107,6 @@ public class ConcurrencyTest {
         check("并发操作后管理器状态一致（查询不抛异常）", consistent);
     }
 
-    /** 测试3：客户端并发 send 与并发 stop()，无死锁、干净关闭 */
     private static void testClientConcurrentSendAndStop() throws Exception {
         int port = 19933;
         ChatServer server = new ChatServer(port);
@@ -139,18 +125,16 @@ public class ConcurrencyTest {
             return;
         }
 
-        // 一个线程持续发送，另一个线程并发调用 stop()，验证无死锁
         AtomicInteger sendCount = new AtomicInteger(0);
         AtomicBoolean sending = new AtomicBoolean(true);
         Thread sender = new Thread(() -> {
             while (sending.get()) {
                 try {
                     client.sendPublic("msg-" + sendCount.incrementAndGet());
-                    Thread.sleep(1); // 降低 stop 后的日志噪音
+                    Thread.sleep(1);
                 } catch (InterruptedException e) {
                     return;
                 } catch (Throwable t) {
-                    // stop 之后的异常属预期
                 }
             }
         });
@@ -165,7 +149,7 @@ public class ConcurrencyTest {
         });
         stopper.setDaemon(true);
         stopper.start();
-        stopper.join(5000); // 最多等 5 秒，若死锁则超时
+        stopper.join(5000);
         sending.set(false);
         sender.join(3000);
 

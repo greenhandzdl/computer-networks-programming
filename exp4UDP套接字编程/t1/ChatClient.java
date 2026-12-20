@@ -4,21 +4,7 @@ import java.net.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * 实验四：UDP 套接字编程
- * 聊天客户端 - 基于 UDP DatagramSocket 实现
- *
- * 功能：
- * 1. 用户注册、身份验证、注销
- * 2. 聊天室管理（/newroom /join /leave /delroom /rooms，全部通过服务器执行）
- * 3. 文字通信：群聊、私聊（/msg）、聊天室消息（/room 房间名 内容）
- * 4. 历史记录查询（/history 日期|好友名|room:房间名，由服务器端 ChatHistory 提供）
- *
- * 客户端使用两个线程：一个负责接收服务器广播，一个负责读取用户命令行输入。
- * handleCommand() 为公共命令入口，命令行界面与 GUI 界面共用。
- */
 public class ChatClient {
-
     private static final int MAX_PACKET_SIZE = 8192;
 
     private final String serverHost;
@@ -27,25 +13,19 @@ public class ChatClient {
     private final String username;
     volatile boolean running;
 
-    /** 登录超时（毫秒）：避免服务器无响应时 receive() 永久阻塞、卡死界面 */
     private static final int LOGIN_TIMEOUT_MS = 5000;
 
-    /** 最近一次登录/连接失败的原因（供 GUI 展示） */
     private volatile String lastError;
 
-    /** 已加入的聊天室（本地缓存，以服务器响应为准同步）。
-     *  由接收线程写入，故使用并发集合：迭代弱一致，不会抛 ConcurrentModificationException。 */
     private final Set<String> joinedRooms = ConcurrentHashMap.newKeySet();
 
-    /** 消息显示区域回调（可为 null，表示纯命令行） */
     private MessageListener listener;
 
     public interface MessageListener {
-        /** 收到聊天消息（群聊/私聊/聊天室消息） */
         void onMessage(ChatMessage msg);
-        /** 收到在线用户列表（用于更新联系人列表等） */
+
         default void onUserList(List<String> users) {}
-        /** 收到控制/系统消息（聊天室管理结果、系统通知、历史查询结果、登录状态等），携带完整消息便于 GUI 路由与刷新列表 */
+
         default void onControl(ChatMessage msg) {}
     }
 
@@ -59,34 +39,26 @@ public class ChatClient {
         this.listener = listener;
     }
 
-    /**
-     * 启动客户端：先完成登录，再开启接收线程
-     */
     public boolean start(String password) {
         try {
-            socket = new DatagramSocket();   // 客户端随机端口
+            socket = new DatagramSocket();
             running = true;
 
-            // 发送登录请求
             ChatMessage login = new ChatMessage(ChatMessage.Command.LOGIN, username, null, password);
             send(login);
 
-            // 等待登录响应。注意：服务器在回 LOGIN_OK 之前会先广播在线用户列表（USERLIST），
-            // 因此第一个收到的包可能是 USERLIST 而非登录响应。必须忽略它并继续等待，
-            // 直到收到 LOGIN_OK / LOGIN_FAIL 或总超时，避免把 USERLIST 误判为登录失败。
-            socket.setSoTimeout(500); // 单次 receive 最多等 500ms，循环至总时限
+            socket.setSoTimeout(500);
             long deadline = System.currentTimeMillis() + LOGIN_TIMEOUT_MS;
             ChatMessage resp = null;
             while (System.currentTimeMillis() < deadline) {
                 resp = receive();
                 if (resp == null) {
-                    continue; // 本次超时，继续等待
+                    continue;
                 }
                 if (resp.getCommand() == ChatMessage.Command.LOGIN_OK
                         || resp.getCommand() == ChatMessage.Command.LOGIN_FAIL) {
                     break;
                 }
-                // 其他消息（如 USERLIST 广播）忽略，继续等待登录响应
             }
 
             if (resp == null || resp.getCommand() != ChatMessage.Command.LOGIN_OK) {
@@ -98,17 +70,15 @@ public class ChatClient {
                 closeSocketQuietly();
                 return false;
             }
-            // 登录成功，取消登录超时，进入长期接收循环
+
             socket.setSoTimeout(0);
             lastError = null;
             System.out.println("登录成功，欢迎 " + username + "！");
 
-            // 启动接收线程（接收服务器转发的消息）
             Thread receiver = new Thread(this::receiveLoop, "ChatClient-Receiver");
             receiver.setDaemon(true);
             receiver.start();
 
-            // 查询在线用户
             requestUserList();
             return true;
         } catch (IOException e) {
@@ -119,19 +89,16 @@ public class ChatClient {
         }
     }
 
-    /** 获取最近一次登录/连接失败的原因（供 GUI 展示） */
     public String getLastError() {
         return lastError;
     }
 
-    /** 静默关闭 socket（登录失败时清理资源）。DatagramSocket.close() 不抛受检异常 */
     private void closeSocketQuietly() {
         running = false;
         if (socket != null && !socket.isClosed()) {
             try {
                 socket.close();
             } catch (RuntimeException ignored) {
-                // 忽略关闭时的任何运行时异常
             }
         }
     }
@@ -148,9 +115,6 @@ public class ChatClient {
         }
     }
 
-    /**
-     * 接收循环：持续接收服务器推送的消息并回调显示
-     */
     private void receiveLoop() {
         while (running) {
             ChatMessage msg = receive();
@@ -162,13 +126,9 @@ public class ChatClient {
         }
     }
 
-    /**
-     * 处理收到的消息
-     */
     private void handleIncoming(ChatMessage msg) {
         ChatMessage.Command cmd = msg.getCommand();
         if (listener != null) {
-            // GUI 模式：按类型分发给监听器
             if (cmd == null) {
                 return;
             }
@@ -189,7 +149,7 @@ public class ChatClient {
                     return;
             }
         }
-        // 命令行模式（无监听器）：直接打印
+
         if (cmd == null) {
             return;
         }
@@ -240,7 +200,6 @@ public class ChatClient {
         return prefix + msg.toString();
     }
 
-    /** 解析逗号分隔的用户名列表 */
     private List<String> parseUserList(String content) {
         List<String> users = new ArrayList<>();
         if (content == null || content.trim().isEmpty()) {
@@ -253,7 +212,6 @@ public class ChatClient {
         return users;
     }
 
-    /** 根据服务器响应同步本地已加入房间缓存（简单起见以服务器 ROOM_OK 文本为准） */
     private void syncJoinedRoomsFromMessage(ChatMessage msg) {
         String content = msg.getContent();
         if (content == null) return;
@@ -266,61 +224,47 @@ public class ChatClient {
         }
     }
 
-    // ============ 发送方法 ============
-
-    /** 发送群聊消息 */
     public void sendPublic(String content) {
         send(new ChatMessage(ChatMessage.Command.PUBLIC, username, "ALL", content));
     }
 
-    /** 发送私聊消息 */
     public void sendPrivate(String targetUser, String content) {
         send(new ChatMessage(ChatMessage.Command.PRIVATE, username, targetUser, content));
     }
 
-    /** 发送聊天室消息 */
     public void sendRoom(String roomName, String content) {
         send(new ChatMessage(ChatMessage.Command.ROOM_MSG, username, roomName, content));
     }
 
-    /** 请求在线用户列表 */
     public void requestUserList() {
         send(new ChatMessage(ChatMessage.Command.USERLIST, username, null, null));
     }
 
-    /** 创建聊天室 */
     public void createRoom(String roomName) {
         send(new ChatMessage(ChatMessage.Command.CREATE_ROOM, username, null, roomName));
     }
 
-    /** 加入聊天室 */
     public void joinRoom(String roomName) {
         send(new ChatMessage(ChatMessage.Command.JOIN_ROOM, username, null, roomName));
     }
 
-    /** 退出聊天室 */
     public void leaveRoom(String roomName) {
         send(new ChatMessage(ChatMessage.Command.LEAVE_ROOM, username, null, roomName));
     }
 
-    /** 删除聊天室（仅房主） */
     public void deleteRoom(String roomName) {
         send(new ChatMessage(ChatMessage.Command.DELETE_ROOM, username, null, roomName));
     }
 
-    /** 查询聊天室列表 */
     public void requestRoomList() {
         send(new ChatMessage(ChatMessage.Command.ROOM_LIST, username, null, null));
     }
 
-    /** 查询历史记录（query: 日期 2026-12-20 / 好友名 / room:房间名） */
     public void requestHistory(String query) {
         send(new ChatMessage(ChatMessage.Command.HISTORY, username, null, query));
     }
 
-    /** 底层发送 */
     private synchronized void send(ChatMessage msg) {
-        // 序列化抽取到 Translate 工具类（参考 QQ 示例项目 util.Translate 的设计）
         byte[] data;
         try {
             data = Translate.toBytes(msg);
@@ -341,22 +285,19 @@ public class ChatClient {
         }
     }
 
-    /** 底层接收 */
     private ChatMessage receive() {
         try {
             byte[] buffer = new byte[MAX_PACKET_SIZE];
             DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
             socket.receive(packet);
-            // 反序列化抽取到 Translate 工具类
+
             Object obj = Translate.fromBytes(Arrays.copyOf(packet.getData(), packet.getLength()));
             if (obj instanceof ChatMessage) {
                 return (ChatMessage) obj;
             }
         } catch (SocketTimeoutException e) {
-            // 超时：视为暂未收到消息，返回 null（登录阶段表示服务器无响应）
             return null;
         } catch (SocketException e) {
-            // socket 关闭导致的异常，属于正常退出
             if (running) {
                 System.err.println("接收异常: " + e.getMessage());
             }
@@ -366,19 +307,10 @@ public class ChatClient {
         return null;
     }
 
-    // ============ 聊天室本地状态 ============
-
     public Set<String> getJoinedRooms() {
         return Collections.unmodifiableSet(joinedRooms);
     }
 
-    // ============ 公共命令入口（命令行与 GUI 共用） ============
-
-    /**
-     * 解析并执行一行命令。
-     * 以 "/" 开头为命令，否则视为群聊消息。
-     * @return true 表示已退出
-     */
     public boolean handleCommand(String line) {
         if (line == null) return false;
         line = line.trim();
@@ -432,14 +364,11 @@ public class ChatClient {
 
     private void emit(String text) {
         if (listener != null) {
-            // 本地提示包装为系统消息，交由 GUI 的 onControl 显示在当前会话
             listener.onControl(new ChatMessage(ChatMessage.Command.SYSTEM, "系统", null, text));
         } else {
             System.out.println("[提示] " + text);
         }
     }
-
-    // ============ 主程序入口：纯命令行交互 ============
 
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);

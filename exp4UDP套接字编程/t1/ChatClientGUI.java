@@ -6,51 +6,32 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.text.SimpleDateFormat;
 import java.util.*;
-import java.util.List; // 显式导入，消除与 java.awt.List 的歧义
+import java.util.List;
 
-/**
- * 实验四：UDP 套接字编程
- * 聊天客户端图形界面版（QQ 风格）- Swing GUI
- *
- * 无需输入任何命令，全部通过鼠标点击完成：
- * - 左侧边栏：群聊入口、在线用户列表（点击私聊）、聊天室列表（点击群聊）
- * - 聊天室管理按钮：创建 / 加入 / 退出 / 删除（弹窗输入，无需命令）
- * - 中间：当前会话的消息记录（不同发送者着色、时间戳），按会话分别保存历史
- * - 底部：消息输入框 + 发送按钮（回车发送）
- * - 顶部工具栏：刷新在线 / 刷新聊天室 / 查询历史 / 注销
- *
- * 消息路由：群聊→"群聊"会话；私聊→与对方的会话；聊天室消息→对应房间会话。
- */
 public class ChatClientGUI {
-
     private static final String CONV_GROUP = "ALL";
     private static final String NL = System.lineSeparator();
 
     private volatile ChatClient chatClient;
     private volatile String username;
 
-    /** 每个会话的消息历史：key 为会话 ID（ALL / P:用户 / R:房间） */
     private final Map<String, List<MsgRecord>> histories = new HashMap<>();
     private String currentConv = CONV_GROUP;
 
-    // 侧栏
     private DefaultListModel<String> userModel;
     private DefaultListModel<String> roomModel;
     private JList<String> userList;
     private JList<String> roomList;
     private boolean suppressSelection = false;
 
-    // 聊天区
     private JTextPane chatPane;
     private JTextField inputField;
     private JLabel targetLabel;
     private JFrame frame;
 
-    // 文本样式
     private AttributeSet tsAttrs, contentAttrs, mySenderAttrs, sysAttrs;
     private final Map<String, AttributeSet> userSenderAttrs = new HashMap<>();
 
-    /** 一条消息记录 */
     private static class MsgRecord {
         final String sender, content, time;
         final boolean mine, system;
@@ -66,8 +47,6 @@ public class ChatClientGUI {
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> new ChatClientGUI().showLoginDialog());
     }
-
-    // ==================== 登录 ====================
 
     private void showLoginDialog() {
         JDialog dialog = new JDialog();
@@ -111,7 +90,7 @@ public class ChatClientGUI {
                 JOptionPane.showMessageDialog(dialog, "用户名和密码不能为空", "提示", JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            // 在 EDT 上创建客户端并设置监听器，再交由后台线程登录（避免卡死界面）
+
             chatClient = new ChatClient(host, port, user);
             username = user;
             chatClient.setMessageListener(makeListener());
@@ -125,7 +104,7 @@ public class ChatClientGUI {
                     if (ok) {
                         dialog.dispose();
                         showMainFrame();
-                        chatClient.requestRoomList(); // 拉取聊天室列表填充侧栏
+                        chatClient.requestRoomList();
                     } else {
                         String reason = chatClient.getLastError() != null ? chatClient.getLastError() : "未知错误";
                         JOptionPane.showMessageDialog(dialog,
@@ -138,8 +117,6 @@ public class ChatClientGUI {
 
         dialog.setVisible(true);
     }
-
-    // ==================== 主界面 ====================
 
     private void showMainFrame() {
         histories.clear();
@@ -228,7 +205,6 @@ public class ChatClientGUI {
         split.setDividerLocation(240);
         sidebar.add(split, BorderLayout.CENTER);
 
-        // 选择监听（程序化更新列表时用 suppressSelection 避免误切会话）
         userList.addListSelectionListener(e -> {
             if (suppressSelection || e.getValueIsAdjusting()) return;
             String u = userList.getSelectedValue();
@@ -292,8 +268,6 @@ public class ChatClientGUI {
         return center;
     }
 
-    // ==================== 会话与消息 ====================
-
     private String convIdForIncoming(ChatMessage msg) {
         ChatMessage.Command cmd = msg.getCommand();
         if (cmd == ChatMessage.Command.PRIVATE) return "P:" + msg.getSender();
@@ -318,7 +292,6 @@ public class ChatClientGUI {
         try {
             d.remove(0, d.getLength());
         } catch (BadLocationException e) {
-            // 忽略
         }
         List<MsgRecord> records = histories.get(currentConv);
         if (records != null) {
@@ -348,7 +321,6 @@ public class ChatClientGUI {
                 d.insertString(len, r.content + NL, contentAttrs);
             }
         } catch (BadLocationException e) {
-            // 忽略
         }
     }
 
@@ -376,8 +348,6 @@ public class ChatClientGUI {
             addMessage(currentConv, new MsgRecord("我", text, time, true, false));
         }
     }
-
-    // ==================== 监听器 ====================
 
     private ChatClient.MessageListener makeListener() {
         return new ChatClient.MessageListener() {
@@ -410,7 +380,7 @@ public class ChatClientGUI {
                 break;
             case ROOM_OK:
                 addMessage(currentConv, new MsgRecord("系统", msg.getContent(), nowTime(), false, true));
-                if (chatClient != null) chatClient.requestRoomList(); // 操作成功后刷新房间列表
+                if (chatClient != null) chatClient.requestRoomList();
                 break;
             case ROOM_FAIL:
                 JOptionPane.showMessageDialog(frame, msg.getContent(), "操作失败", JOptionPane.WARNING_MESSAGE);
@@ -454,8 +424,6 @@ public class ChatClientGUI {
         }
         suppressSelection = false;
     }
-
-    // ==================== 聊天室管理（弹窗，无需命令） ====================
 
     private void createRoom() {
         String name = JOptionPane.showInputDialog(frame, "输入新聊天室名称：", "创建聊天室", JOptionPane.QUESTION_MESSAGE);
@@ -526,8 +494,6 @@ public class ChatClientGUI {
         showLoginDialog();
     }
 
-    // ==================== 工具 ====================
-
     private List<String> splitComma(String s) {
         List<String> out = new ArrayList<>();
         if (s == null || s.trim().isEmpty()) return out;
@@ -541,8 +507,6 @@ public class ChatClientGUI {
     private String nowTime() {
         return new SimpleDateFormat("HH:mm:ss").format(new Date());
     }
-
-    // ==================== 文本样式 ====================
 
     private void initStyles() {
         tsAttrs = makeAttrs(Color.GRAY, false, false, 11);

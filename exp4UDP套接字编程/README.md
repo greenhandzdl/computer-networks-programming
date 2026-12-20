@@ -13,6 +13,8 @@
 
 ## 文件说明
 
+> 目录结构：参照 QQ 示例项目的 util 分包做法，协议/工具/数据类（ChatMessage、Translate、UserManager、ChatRoomManager、ChatHistory）置于 t1/util/ 包（package util;）；服务器、客户端、GUI 与测试仍在 t1/ 默认包，运行命令不变。
+
 | 文件 | 说明 |
 |------|------|
 | ChatMessage.java | 聊天消息协议对象，实现 Serializable，用于 UDP 报文传输；命令类型用嵌套枚举 Command（取代原 CMD_* 字符串常量，类型安全） |
