@@ -26,6 +26,8 @@ public class SidebarPanel extends JPanel {
     private final JList<String> userList;
     private final JList<String> roomList;
     private boolean suppressSelection = false;
+    /** 当前登录用户：用于在在线列表中标注"(我)"；点到自己不触发私聊 */
+    private String selfUsername;
 
     public SidebarPanel(Listener listener) {
         this.listener = listener;
@@ -37,13 +39,13 @@ public class SidebarPanel extends JPanel {
         groupBtn.addActionListener(e -> listener.onGroupChat());
         add(groupBtn, BorderLayout.NORTH);
 
-        userList = makeList(userModel, "👤");
+        userList = makeList(userModel, "👤", true);
         userList.setVisibleRowCount(10);
         JPanel usersPanel = new JPanel(new BorderLayout(0, 4));
         usersPanel.add(new JLabel("  在线用户"), BorderLayout.NORTH);
         usersPanel.add(new JScrollPane(userList), BorderLayout.CENTER);
 
-        roomList = makeList(roomModel, "💬");
+        roomList = makeList(roomModel, "💬", false);
         roomList.setVisibleRowCount(6);
 
         JPanel roomButtons = new JPanel(new GridLayout(2, 2, 4, 4));
@@ -65,7 +67,7 @@ public class SidebarPanel extends JPanel {
         userList.addListSelectionListener(e -> {
             if (suppressSelection || e.getValueIsAdjusting()) return;
             String u = userList.getSelectedValue();
-            if (u != null) listener.onUserSelected(u);
+            if (u != null && !u.equals(selfUsername)) listener.onUserSelected(u);
         });
         roomList.addListSelectionListener(e -> {
             if (suppressSelection || e.getValueIsAdjusting()) return;
@@ -74,13 +76,14 @@ public class SidebarPanel extends JPanel {
         });
     }
 
-    /** 刷新在线用户列表（排除自己），尽量保留当前选择 */
+    /** 刷新在线用户列表（含本人，本人标注"(我)"），尽量保留当前选择 */
     public void setUsers(List<String> users, String self) {
+        this.selfUsername = self;
         Object selected = userList.getSelectedValue();
         suppressSelection = true;
         userModel.clear();
         for (String u : users) {
-            if (!u.equals(self)) userModel.addElement(u);
+            userModel.addElement(u);
         }
         restoreSelection(userList, userModel, selected);
         suppressSelection = false;
@@ -110,7 +113,7 @@ public class SidebarPanel extends JPanel {
         }
     }
 
-    private JList<String> makeList(DefaultListModel<String> model, String icon) {
+    private JList<String> makeList(DefaultListModel<String> model, String icon, boolean markSelf) {
         JList<String> list = new JList<>(model);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new DefaultListCellRenderer() {
@@ -119,7 +122,11 @@ public class SidebarPanel extends JPanel {
                 JLabel lb = (JLabel) super.getListCellRendererComponent(l, value, index, sel, focus);
                 lb.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 8));
                 if (value != null) {
-                    lb.setText(icon + " " + value);
+                    String text = icon + " " + value;
+                    if (markSelf && value.equals(selfUsername)) {
+                        text += " (我)";
+                    }
+                    lb.setText(text);
                 }
                 return lb;
             }
