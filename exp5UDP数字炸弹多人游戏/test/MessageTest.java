@@ -4,6 +4,7 @@ import utils.GameEngine;
 import utils.GameMessage;
 import utils.GameRules;
 import utils.GameSnapshot;
+import utils.RoomInfo;
 import utils.Translate;
 
 import java.io.IOException;
@@ -191,6 +192,42 @@ class MessageTest {
         GameSnapshot s = ((GameMessage) Translate.fromBytes(Translate.toBytes(m))).getSnapshot();
         assertEquals(3, s.getPlayers().size(), "3 人局应按规则开局");
         assertNull(s.getBomb(), "对局中报文也不携带炸弹答案");
+    }
+
+    @Test
+    @DisplayName("房间号与房间列表：序列化往返无损")
+    void roomFieldsRoundTrip() throws Exception {
+        GameMessage m = new GameMessage(GameMessage.Command.ROOM_LIST, "server", "房间列表");
+        m.setRoom("R0001");
+        m.setRooms(Arrays.asList(
+                new RoomInfo("R0001", "一号房", 3, 2, GameSnapshot.Phase.PLAYING, 2, null),
+                new RoomInfo("R0002", "", 1, 2, GameSnapshot.Phase.LOBBY, 0, 7)));
+
+        GameMessage back = (GameMessage) Translate.fromBytes(Translate.toBytes(m));
+
+        assertEquals("R0001", back.getRoom(), "房间内的报文必须带房间号");
+        assertEquals(2, back.getRooms().size());
+        assertEquals("一号房", back.getRooms().get(0).getName());
+        assertEquals(GameSnapshot.Phase.PLAYING, back.getRooms().get(0).getPhase());
+        assertEquals(3, back.getRooms().get(0).getPlayerCount());
+        assertNull(back.getRooms().get(0).getStartsInSeconds());
+        assertEquals(7, back.getRooms().get(1).getStartsInSeconds().intValue());
+        assertEquals("R0002", back.getRooms().get(1).getName(), "房间名留空时用房间号兜底");
+    }
+
+    @Test
+    @DisplayName("房间列表条目：状态文字与“能不能加入”")
+    void roomInfoStatusText() {
+        RoomInfo playing = new RoomInfo("R0001", "对局中", 3, 2, GameSnapshot.Phase.PLAYING, 2, null);
+        assertFalse(playing.isJoinable(), "对局进行中不允许中途加入");
+        assertTrue(playing.statusText().contains("对局中"));
+
+        RoomInfo counting = new RoomInfo("R0002", "倒计时", 2, 2, GameSnapshot.Phase.LOBBY, 0, 5);
+        assertTrue(counting.isJoinable());
+        assertTrue(counting.statusText().contains("5 秒后开始"));
+
+        RoomInfo waiting = new RoomInfo("R0003", "等人", 1, 2, GameSnapshot.Phase.LOBBY, 0, null);
+        assertTrue(waiting.statusText().contains("等人"), "人数不够时提示要几个人");
     }
 
     @Test

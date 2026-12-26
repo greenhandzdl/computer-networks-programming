@@ -21,7 +21,12 @@ public class GameMessage implements Serializable {
         GAME_OVER,                      // 对局结束（含最终统计与炸弹答案）
         SYSTEM,                         // 系统通知
         DISCONNECT,                     // 服务器即将停止，通知客户端释放连接（避免客户端卡在“已加入”）
-        HEARTBEAT                       // 心跳保活（刷新服务器侧的活跃时间）
+        HEARTBEAT,                      // 心跳保活（刷新服务器侧的活跃时间）
+
+        ROOM_LIST_REQUEST,              // 客户端请求房间列表（连上服务器后的第一条）
+        ROOM_LIST,                      // 服务器推送房间列表（rooms 字段）
+        ROOM_CREATE,                    // 创建房间（content = 房间名，sender = 昵称）
+        ROOM_CLOSED,                    // 房间已解散（空房 / 长时间只剩一人），客户端回到大厅
     }
 
     private Command command;
@@ -33,6 +38,26 @@ public class GameMessage implements Serializable {
     private boolean ackOk;              // GUESS_ACK 是否处理成功
     private GameSnapshot.Verdict verdict; // RESULT 报文携带的猜测反馈
     private GameSnapshot snapshot;      // STATE / GAME_OVER 报文携带的状态快照
+    private String room;                // 房间号：房间内的所有报文都带上，客户端据此丢弃别的房间的消息
+    private java.util.List<RoomInfo> rooms;   // ROOM_LIST 报文携带的房间列表
+
+    public String getRoom() {
+        return room;
+    }
+
+    public GameMessage setRoom(String room) {
+        this.room = room;
+        return this;
+    }
+
+    public java.util.List<RoomInfo> getRooms() {
+        return rooms;
+    }
+
+    public GameMessage setRooms(java.util.List<RoomInfo> rooms) {
+        this.rooms = rooms;
+        return this;
+    }
 
     public GameMessage(Command command, String sender, String content) {
         this.command = command;

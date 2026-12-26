@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 在随机端口启动真实的 BombGameServer，用 UdpGameClient 模拟多名玩家走完整 UDP 流程，
  * 验证网络协议、游戏逻辑与状态同步的端到端正确性：
  *
- * 1. 三人完整对局：加入 → 开始 → 按回合二分猜测 → 淘汰 → 决出赢家；
+ * 1. 三人完整对局：建房 → 其余两人加入 → 开始 → 按回合二分猜测 → 淘汰 → 决出赢家；
  *    校验最终统计、炸弹揭示时机（对局中绝不泄露）、赢家唯一性；
  * 2. 回合外猜测被拒绝（GUESS_ACK ackOk=false）；
  * 3. 重复报文（重发）只执行一次（服务器按 seq 去重）；
@@ -27,6 +27,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * 5. 对局中主动退出：剩余玩家立即获胜；
  * 6. 坏路径：端口被占用时启动失败、服务器未启动时客户端收发不崩；
  * 7. 服务器停止时主动广播 DISCONNECT，在线客户端不会卡在“已加入”。
+ *
+ * 多房间协议：每个场景都由第一个客户端 ROOM_CREATE 建房，拿到房间号后其余客户端
+ * 带房间号 JOIN；自动开局与单人房解散被关闭（构造器传极大值），开局仍由 startNewGame() 显式驱动。
  *
  * 运行：python3 run.py 选择本测试，或 java -cp outs/exp5 GameIntegrationTest
  */
@@ -54,6 +57,8 @@ public class GameIntegrationTest {
         final List<GameSnapshot> seenSnapshots = new CopyOnWriteArrayList<>();
         final AtomicReference<GameSnapshot> lastSnapshot = new AtomicReference<>();
         final CountDownLatch joinedLatch = new CountDownLatch(1);
+        /** JOIN_OK 带回的房间号（新协议：房间内所有报文都带 room） */
+        volatile String roomId;
 
         TestClient(String host, int port, String name) throws Exception {
             this.name = name;
@@ -67,6 +72,7 @@ public class GameIntegrationTest {
         public void onMessage(GameMessage msg) {
             queue.add(msg);
             if (msg.getCommand() == GameMessage.Command.JOIN_OK) {
+                roomId = msg.getRoom();
                 joinedLatch.countDown();
             }
             if ((msg.getCommand() == GameMessage.Command.STATE
@@ -112,8 +118,12 @@ public class GameIntegrationTest {
         }
     }
 
-    private static BombGameServer startServer(long userTimeoutMs, long janitorIntervalMs) throws Exception {
-        BombGameServer server = new BombGameServer(0, userTimeoutMs, janitorIntervalMs); // 端口 0 = 自动分配
+    /** 关掉自动开局与单人房解散：给一个极大的时间，房间生命周期完全由测试驱动 */
+    private static final long DISABLED_MS = Long.MAX_VALUE / 4;
+
+    private static BombGameServer startServer(long userTimeoutMs) throws Exception {
+        // 端口 0 = 自动分配；autoStartMs / soloGraceMs 传极大值 → 只能手动 startNewGame()、单人房不解散
+        BombGameServer server = new BombGameServer(0, userTimeoutMs, DISABLED_MS, DISABLED_MS);
         Thread t = new Thread(server::start, "test-server");
         t.setDaemon(true);
         t.start();
@@ -123,18 +133,34 @@ public class GameIntegrationTest {
         return server;
     }
 
+    /** 建房：第一个客户端发 ROOM_CREATE（content = 房间名），服务器回 JOIN_OK 并带新房间号 */
+    private static String createRoom(TestClient c, String roomName) throws InterruptedException {
+        c.client.send(new GameMessage(GameMessage.Command.ROOM_CREATE, c.name, roomName));
+        return c.awaitJoined(3000) ? c.roomId : null;
+    }
+
+    /** 加入已有房间：新协议下 JOIN 必须带房间号 */
+    private static boolean joinRoom(TestClient c, String roomId) throws InterruptedException {
+        c.client.send(new GameMessage(GameMessage.Command.JOIN, c.name, "").setRoom(roomId));
+        return c.awaitJoined(3000);
+    }
+
     // ==================== 场景 1：三人完整对局 ==================== 
 
     private static void testFullGame() throws Exception {
         System.out.println("场景 1：三人完整 UDP 对局（二分猜测直至决出赢家）");
-        BombGameServer server = startServer(45000, 10000);
+        BombGameServer server = startServer(45000);
         int port = server.getBoundPort();
         Map<String, TestClient> clients = new LinkedHashMap<>();
         try {
-            for (String name : new String[]{"玩家A", "玩家B", "玩家C"}) {
+            // 第一个客户端建房，其余客户端带房间号加入（新协议：JOIN 必须带 room）
+            TestClient first = new TestClient("localhost", port, "玩家A");
+            String roomId = createRoom(first, "集成测试房");
+            check(roomId != null, "玩家A 建房成功（ROOM_CREATE → JOIN_OK，房间 " + roomId + "）");
+            clients.put("玩家A", first);
+            for (String name : new String[]{"玩家B", "玩家C"}) {
                 TestClient c = new TestClient("localhost", port, name);
-                c.client.send(new GameMessage(GameMessage.Command.JOIN, name, ""));
-                check(c.awaitJoined(3000), name + " 加入成功（JOIN_OK）");
+                check(joinRoom(c, roomId), name + " 加入成功（JOIN_OK）");
                 clients.put(name, c);
             }
 
@@ -232,21 +258,18 @@ public class GameIntegrationTest {
 
     private static void testTurnAndDedup() throws Exception {
         System.out.println("场景 2/3：回合外猜测被拒 + 重复报文去重");
-        BombGameServer server = startServer(45000, 10000);
+        BombGameServer server = startServer(45000);
         int port = server.getBoundPort();
         TestClient a = null, b = null;
         try {
             a = new TestClient("localhost", port, "A");
             b = new TestClient("localhost", port, "B");
-            a.client.send(new GameMessage(GameMessage.Command.JOIN, "A", ""));
-            b.client.send(new GameMessage(GameMessage.Command.JOIN, "B", ""));
-            a.awaitJoined(3000);
-            b.awaitJoined(3000);
+            String roomId = createRoom(a, "回合测试房");
+            joinRoom(b, roomId);
             server.startNewGame();
 
             // 等待双方都进入 PLAYING，并读出真实先手。
-            // 两名客户端的 JOIN 由服务器工作线程池并发处理，到达顺序不保证，
-            // 因此先手可能是 A 也可能是 B，不能写死。
+            // 先手按加入顺序决定（A 建房在前），但这里仍不写死，避免实现细节变化时误报。
             String first = null;
             long deadline = System.currentTimeMillis() + 5000;
             while (System.currentTimeMillis() < deadline) {
@@ -316,14 +339,14 @@ public class GameIntegrationTest {
 
     private static void testHeartbeatTimeout() throws Exception {
         System.out.println("场景 4：心跳超时掉线清理");
-        // 超时 1.2s、清理间隔 0.3s：客户端静默后应很快被移出
-        BombGameServer server = startServer(1200, 300);
+        // 超时 1.2s、房间 tick 0.5s：客户端静默后应很快被移出
+        BombGameServer server = startServer(1200);
         int port = server.getBoundPort();
         TestClient c = null;
         try {
             c = new TestClient("localhost", port, "静默者");
-            c.client.send(new GameMessage(GameMessage.Command.JOIN, "静默者", ""));
-            check(c.awaitJoined(3000), "客户端加入成功");
+            c.client.send(new GameMessage(GameMessage.Command.ROOM_CREATE, "静默者", "静默房"));
+            check(c.awaitJoined(3000), "客户端建房并加入成功（ROOM_CREATE → JOIN_OK）");
             long deadline = System.currentTimeMillis() + 2000;
             while (System.currentTimeMillis() < deadline
                     && !server.getPlayerNames().contains("静默者")) {
@@ -349,16 +372,14 @@ public class GameIntegrationTest {
 
     private static void testLeaveWins() throws Exception {
         System.out.println("场景 5：对局中主动退出 → 剩余玩家立即获胜");
-        BombGameServer server = startServer(45000, 10000);
+        BombGameServer server = startServer(45000);
         int port = server.getBoundPort();
         TestClient a = null, b = null;
         try {
             a = new TestClient("localhost", port, "甲");
             b = new TestClient("localhost", port, "乙");
-            a.client.send(new GameMessage(GameMessage.Command.JOIN, "甲", ""));
-            b.client.send(new GameMessage(GameMessage.Command.JOIN, "乙", ""));
-            a.awaitJoined(3000);
-            b.awaitJoined(3000);
+            String roomId = createRoom(a, "退出测试房");
+            joinRoom(b, roomId);
             server.startNewGame();
 
             a.client.send(new GameMessage(GameMessage.Command.LEAVE, "甲", ""));
@@ -445,15 +466,14 @@ public class GameIntegrationTest {
 
     private static void testServerStopNotifiesClients() throws Exception {
         System.out.println("场景 7：服务器停止 → 主动通知在线客户端");
-        BombGameServer server = startServer(45000, 10000);
+        BombGameServer server = startServer(45000);
         int port = server.getBoundPort();
         TestClient a = null, b = null;
         try {
             a = new TestClient("localhost", port, "甲");
             b = new TestClient("localhost", port, "乙");
-            a.client.send(new GameMessage(GameMessage.Command.JOIN, "甲", ""));
-            b.client.send(new GameMessage(GameMessage.Command.JOIN, "乙", ""));
-            check(a.awaitJoined(3000) && b.awaitJoined(3000), "两名客户端加入成功");
+            String roomId = createRoom(a, "停服测试房");
+            check(roomId != null && joinRoom(b, roomId), "两名客户端加入成功（甲建房，乙加入）");
 
             server.stop();   // 停止前应广播 DISCONNECT
 

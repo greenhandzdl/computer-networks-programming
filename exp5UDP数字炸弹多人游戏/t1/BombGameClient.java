@@ -1,6 +1,7 @@
 import ui.EventLogPane;
 import ui.GradientHeader;
 import ui.PlayerListPanel;
+import ui.RoomChooserDialog;
 import ui.RangeDisplay;
 import ui.RoundedButton;
 import ui.StatusPill;
@@ -75,6 +76,8 @@ public class BombGameClient {
     private volatile Integer pendingGuessSeq; // 等待 ACK 的猜测序号
     private volatile boolean joining;         // 正在等待 JOIN_OK（防重复点击/重复加入）
     private int session;                      // 会话代号：关闭/新建连接时递增，用于丢弃迟到报文
+    private String currentRoom;                // 当前所在房间号（不在房间里为 null）
+    private RoomChooserDialog roomDialog;      // 房间选择对话框（大厅里显示）
     private Timer joinWatchdog;
 
     // STATE 是全量快照广播（每次有效猜测都会推给所有人）。若逐条排队到 EDT，
@@ -183,6 +186,12 @@ public class BombGameClient {
 
     private void doJoin() {
         if (joined || joining) return;   // 已加入 / 正在加入中，忽略重复触发
+        // 连接还在（刚离开房间、正在挑房间）：直接回到房间列表，不必重连
+        if (transport != null) {
+            transport.send(new GameMessage(GameMessage.Command.ROOM_LIST_REQUEST, myName, ""));
+            openRoomChooser();
+            return;
+        }
         String name = nicknameField.getText().trim();
         String host = hostField.getText().trim();
         String portStr = portField.getText().trim();
@@ -221,7 +230,8 @@ public class BombGameClient {
                     "连接失败", JOptionPane.ERROR_MESSAGE);
             return;
         }
-        transport.send(new GameMessage(GameMessage.Command.JOIN, name, ""));
+        // 先要房间列表：服务器支持多房间，具体进哪个房间由用户在对话框里选
+        transport.send(new GameMessage(GameMessage.Command.ROOM_LIST_REQUEST, name, ""));
 
         joining = true;
         myName = name;
@@ -235,6 +245,54 @@ public class BombGameClient {
         joinWatchdog = new Timer(3000, e -> onJoinTimeout(sid, host, port));
         joinWatchdog.setRepeats(false);
         joinWatchdog.start();
+
+        openRoomChooser();
+    }
+
+    /** 打开（或复用）房间选择对话框：列表由服务器推送，这里只发请求 */
+    private void openRoomChooser() {
+        if (roomDialog != null && roomDialog.isDisplayable()) {
+            roomDialog.toFront();
+            return;
+        }
+        roomDialog = new RoomChooserDialog(SwingUtilities.getWindowAncestor(mainPanel),
+                new RoomChooserDialog.Callback() {
+                    @Override
+                    public void onCreateRoom(String roomName) {
+                        if (transport == null) {
+                            return;
+                        }
+                        roomDialog.setBusy(true);
+                        transport.send(new GameMessage(GameMessage.Command.ROOM_CREATE, myName, roomName));
+                    }
+
+                    @Override
+                    public void onJoinRoom(String roomId) {
+                        if (transport == null) {
+                            return;
+                        }
+                        roomDialog.setBusy(true);
+                        transport.send(new GameMessage(GameMessage.Command.JOIN, myName, "").setRoom(roomId));
+                    }
+
+                    @Override
+                    public void onRefreshRooms() {
+                        if (transport == null) {
+                            return;
+                        }
+                        transport.send(new GameMessage(GameMessage.Command.ROOM_LIST_REQUEST, myName, ""));
+                    }
+
+                    @Override
+                    public void onDisconnect() {
+                        closeTransport();
+                        resetToNotJoined();
+                        connPill.setText("未连接");
+                        connPill.setColor(Theme.GRAY);
+                        logPane.system("已断开连接。");
+                    }
+                });
+        roomDialog.setVisible(true);
     }
 
     /**
@@ -292,15 +350,19 @@ public class BombGameClient {
         logPane.system("已发送状态同步请求");
     }
 
+    /**
+     * 离开房间：连接保持，回到大厅继续挑房间。
+     * 房间只剩你一个人时会被服务器解散，其余情况其他玩家照常继续。
+     */
     private void doLeave() {
         if (transport != null && joined) {
             transport.send(new GameMessage(GameMessage.Command.LEAVE, myName, ""));
         }
-        closeTransport();
         resetToNotJoined();
-        connPill.setText("未连接");
-        connPill.setColor(Theme.GRAY);
-        logPane.system("已退出房间。");
+        connPill.setText("已连接 · 大厅");
+        connPill.setColor(Theme.AMBER);
+        logPane.system("已离开房间，回到大厅。");
+        openRoomChooser();
     }
 
     /** 窗口关闭时调用：通知服务器并释放网络资源 */
@@ -309,10 +371,15 @@ public class BombGameClient {
             transport.send(new GameMessage(GameMessage.Command.LEAVE, myName, ""));
         }
         closeTransport();
+        if (roomDialog != null) {
+            roomDialog.dispose();
+            roomDialog = null;
+        }
     }
 
     private void closeTransport() {
         session++;                        // 使旧会话的迟到报文失效
+        myName = null;                    // 连接断了，昵称也就失效了（离开房间时不清，还能直接再选）
         if (transport != null) {
             transport.close();
             transport = null;
@@ -326,7 +393,7 @@ public class BombGameClient {
     private void resetToNotJoined() {
         joined = false;
         joining = false;
-        myName = null;
+        currentRoom = null;
         snapshot = null;
         pendingSnapshot.set(null);   // 丢弃待渲染的旧快照，避免旧局画面回闪
         pendingGuessSeq = null;
@@ -341,6 +408,11 @@ public class BombGameClient {
         rangeDisplay.setSnapshot(null);
         statusBanner.setText(DEFAULT_BANNER);
         statusBanner.setForeground(Theme.TEXT_DIM);
+        // 连接已经没了：房间列表也就没有意义了（只是离开房间时连接还在，对话框要留着）
+        if (transport == null && roomDialog != null) {
+            roomDialog.dispose();
+            roomDialog = null;
+        }
     }
 
     // ==================== 网络回调（接收线程 → EDT） ====================
@@ -372,9 +444,36 @@ public class BombGameClient {
     }
 
     private void handleOnEdt(GameMessage msg) {
+        // 房间号对不上的报文直接丢弃：退出/换房时，旧房间的广播可能还在路上
+        String room = msg.getRoom();
+        if (room != null && !room.isEmpty() && currentRoom != null && !room.equals(currentRoom)) {
+            return;
+        }
         switch (msg.getCommand()) {
+            case ROOM_LIST:
+                if (roomDialog != null && roomDialog.isDisplayable()) {
+                    roomDialog.setBusy(false);
+                    roomDialog.setRooms(msg.getRooms());
+                }
+                break;
+            case ROOM_CLOSED:
+                // 房间被解散（空房 / 长时间只剩一人）：回到大厅重新选房间
+                logPane.warn("房间 " + (currentRoom == null ? "" : currentRoom) + " 已解散："
+                        + (msg.getContent() == null ? "" : msg.getContent()));
+                currentRoom = null;
+                resetToNotJoined();
+                if (transport != null) {
+                    transport.send(new GameMessage(GameMessage.Command.ROOM_LIST_REQUEST, myName, ""));
+                    openRoomChooser();
+                }
+                break;
             case JOIN_OK:
                 if (joinWatchdog != null) joinWatchdog.stop();
+                currentRoom = msg.getRoom();
+                if (roomDialog != null) {
+                    roomDialog.dispose();
+                    roomDialog = null;
+                }
                 joined = true;
                 joining = false;
                 joinBtn.setText("已加入 ✓");
@@ -389,20 +488,28 @@ public class BombGameClient {
                 break;
             case JOIN_FAIL:
                 if (joinWatchdog != null) joinWatchdog.stop();
-                closeTransport();
-                resetToNotJoined();
-                connPill.setText("加入失败");
-                connPill.setColor(Theme.RED);
                 logPane.error("加入失败：" + msg.getContent());
-                JOptionPane.showMessageDialog(mainPanel, msg.getContent(), "加入失败", JOptionPane.ERROR_MESSAGE);
+                if (roomDialog != null && roomDialog.isDisplayable()) {
+                    // 还在选房间：只是这个房间进不去，连接保持，让用户改选
+                    roomDialog.setBusy(false);
+                    roomDialog.setStatus(msg.getContent(), true);
+                } else {
+                    closeTransport();
+                    resetToNotJoined();
+                    connPill.setText("加入失败");
+                    connPill.setColor(Theme.RED);
+                    JOptionPane.showMessageDialog(mainPanel, msg.getContent(), "加入失败", JOptionPane.ERROR_MESSAGE);
+                }
                 break;
             case STATE:
+                if (!joined) break;        // 还在大厅/已离开：旧房间的广播一律不认
                 if (msg.getSnapshot() != null) {
                     snapshot = msg.getSnapshot();
                     refreshFromSnapshot();
                 }
                 break;
             case GAME_OVER:
+                if (!joined) break;
                 if (msg.getSnapshot() != null) {
                     snapshot = msg.getSnapshot();
                     refreshFromSnapshot();
@@ -415,9 +522,11 @@ public class BombGameClient {
                 }
                 break;
             case RESULT:
+                if (!joined) break;
                 logResult(msg);
                 break;
             case GUESS_ACK:
+                if (!joined) break;
                 onGuessAck(msg);
                 break;
             case SYSTEM:

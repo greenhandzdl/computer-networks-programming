@@ -43,12 +43,9 @@ public final class Texts {
         }
     }
 
-    /** 入房成功提示：大厅/本局刚结束时说明玩法；对局进行中说明要等到下一局 */
-    public static String welcome(String name, GameRules rules, boolean waitingForNextRound) {
+    /** 入房成功提示（对局进行中不允许加入，因此只有这一种欢迎语） */
+    public static String welcome(String name, GameRules rules) {
         GameRules r = rules == null ? GameRules.standard() : rules;
-        if (waitingForNextRound) {
-            return name + " 加入成功。本局正在进行中，你将在下一局开始时参与。";
-        }
         return "欢迎 " + name + " 加入数字炸弹！轮流猜 " + r.minNumber + "–" + r.maxNumber
                 + "，命中炸弹者淘汰，最后存活者获胜。";
     }

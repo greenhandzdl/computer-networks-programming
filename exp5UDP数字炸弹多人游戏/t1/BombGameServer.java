@@ -1,22 +1,25 @@
-import utils.GameRoom;
+import utils.GameRules;
+import utils.RoomInfo;
+import utils.RoomManager;
 import utils.ServerEvents;
 import utils.ServerTransport;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 
 /**
  * 实验五：数字炸弹服务器。
  *
- * 本类只是“外壳”：把 utils.GameRoom（房间与对局逻辑）与
- * configure 选出的传输层（UDP / TCP）拼起来。
- *   - 改规则 → utils.GameRules / configure.RULES
- *   - 换传输 → configure.PROTOCOL
- *   - 改加入/离开/开局/猜测逻辑 → utils.GameRoom
- * 三者互不影响，本类基本不需要改。
+ * 本类只是“外壳”：把 utils.RoomManager（房间与多局）与
+ * configure 选出的传输层（UDP / TCP）拼起来，所以换传输、
+ * 改房间生命周期、改加房间/退出/开局/猜测逻辑都不用动这里。
  *
  * 运行：java BombGameServer [端口]   （默认 9900；端口 0 = 自动分配，供测试使用）
  */
 public class BombGameServer {
 
-    /** 服务器事件监听器：GUI 或命令行控制台实现，用于日志与状态推送 */
+    /** 服务器事件监听器：GUI 或命令行控制台实现，用于日志、房间列表与状态推送 */
     public interface Listener extends ServerEvents {
     }
 
@@ -24,30 +27,39 @@ public class BombGameServer {
 
     /** 默认玩家超时：超过此时长无心跳/消息则视为掉线（可经 -Dbomb.user.timeout.ms 覆盖） */
     private static final long DEFAULT_USER_TIMEOUT_MS = Long.getLong("bomb.user.timeout.ms", 45000L);
-    /** 默认清理线程检查间隔（可经 -Dbomb.janitor.interval.ms 覆盖） */
-    private static final long DEFAULT_JANITOR_INTERVAL_MS = Long.getLong("bomb.janitor.interval.ms", 10000L);
 
-    private final GameRoom core;
     private final ServerTransport transport;
+    private final RoomManager rooms;
 
     public BombGameServer(int port) {
-        this(port, DEFAULT_USER_TIMEOUT_MS, DEFAULT_JANITOR_INTERVAL_MS);
+        this(port, DEFAULT_USER_TIMEOUT_MS);
     }
 
-    /** 可指定超时/清理间隔（便于测试用短超时快速验证掉线清理） */
-    public BombGameServer(int port, long userTimeoutMs, long janitorIntervalMs) {
+    /** 可指定玩家超时（便于测试用短超时快速验证掉线清理） */
+    public BombGameServer(int port, long userTimeoutMs) {
+        this(port, userTimeoutMs, RoomManager.DEFAULT_AUTO_START_MS, RoomManager.DEFAULT_SOLO_GRACE_MS);
+    }
+
+    /**
+     * 完整参数（测试用）：可以关掉自动开局与单人房宽限，让场景完全由测试驱动。
+     *   autoStartMs —— 人数够了之后多久自动开局（给一个很大的值 = 只能手动 startNewGame）
+     *   soloGraceMs —— 房间只剩一个人多久后解散（给一个很大的值 = 不解散）
+     */
+    public BombGameServer(int port, long userTimeoutMs, long autoStartMs, long soloGraceMs) {
         this.transport = configure.newServerTransport(port);
-        this.core = new GameRoom(transport, configure.RULES, userTimeoutMs, janitorIntervalMs);
-        transport.setListener(core);
+        this.rooms = new RoomManager(transport, configure.RULES, userTimeoutMs, soloGraceMs,
+                autoStartMs, RoomManager.DEFAULT_TICK_MS);
+        // 收到报文先交给房间管理器路由，再由它投递给具体房间
+        transport.setListener(rooms);
     }
 
     public void setListener(Listener l) {
-        core.setEvents(l);
+        rooms.setEvents(l);
     }
 
     /** 启动服务器（阻塞直到停止）。端口绑定失败抛 IllegalStateException。 */
     public void start() {
-        core.start();
+        rooms.start();
         try {
             transport.start();
         } catch (RuntimeException e) {
@@ -55,15 +67,15 @@ public class BombGameServer {
         } catch (Exception e) {
             throw new IllegalStateException("传输层启动失败: " + e.getMessage(), e);
         } finally {
-            core.shutdown();
+            rooms.shutdown();
         }
     }
 
     /** 停止服务器（幂等；接收线程退出时也会调用） */
     public void stop() {
-        core.announceShutdown();   // 先通知客户端，再断传输
+        rooms.announceShutdown();   // 先通知客户端，再断传输
         transport.stop();
-        core.shutdown();
+        rooms.shutdown();
     }
 
     /** 等待传输层完成端口绑定 */
@@ -86,22 +98,59 @@ public class BombGameServer {
         return transport.getBoundPort();
     }
 
-    public java.util.Collection<String> getPlayerNames() {
-        return core.getPlayerNames();
+    /** 在线玩家名（跨所有房间去重） */
+    public Collection<String> getPlayerNames() {
+        java.util.Set<String> s = new java.util.LinkedHashSet<>();
+        for (utils.GameRoom r : rooms.rooms()) {
+            s.addAll(r.getPlayerNames());
+        }
+        return new ArrayList<>(s);
     }
 
-    /** 更换游戏规则：两局之间生效，对局进行中返回 false */
-    public boolean setRules(utils.GameRules rules) {
-        return core.setRules(rules);
+    /** 房间视图：id / 名字 / 玩家名 / 阶段，供界面汇总显示 */
+    public static final class RoomView {
+        public final String id;
+        public final String name;
+        public final List<String> names;
+        public final utils.GameSnapshot.Phase phase;
+
+        public RoomView(String id, String name, List<String> names, utils.GameSnapshot.Phase phase) {
+            this.id = id;
+            this.name = name;
+            this.names = names;
+            this.phase = phase;
+        }
     }
 
-    public utils.GameRules getRules() {
-        return core.getRules();
+    public List<RoomView> getRoomViews() {
+        List<RoomView> out = new ArrayList<>();
+        for (utils.GameRoom r : rooms.rooms()) {
+            out.add(new RoomView(r.getId(), r.getName(),
+                    new ArrayList<>(r.getPlayerNames()), r.getPhase()));
+        }
+        return out;
     }
 
-    /** 开始新一局（服务器界面按钮 / 测试调用）。成功返回 true。 */
+    public int roomCount() {
+        return rooms.roomCount();
+    }
+
+    public int totalPlayerCount() {
+        return rooms.totalPlayerCount();
+    }
+
+    /** 更换游戏规则：两局之间生效，对局进行中返回 false（所有房间都生效才算成功） */
+    public boolean setRules(GameRules rules) {
+        return rooms.setRules(rules) == rooms.roomCount();
+    }
+
+    public GameRules getRules() {
+        return rooms.getRules();
+    }
+
+    /** 开始新一局（服务器界面按钮）：所有满足条件的房间都立即开始。成功返回 true */
     public boolean startNewGame() {
-        return core.startNewGame();
+        return rooms.startAll() > 0;
     }
 
     /** 当前协议名（UDP / TCP），供界面显示 */

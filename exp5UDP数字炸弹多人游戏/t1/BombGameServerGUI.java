@@ -5,6 +5,7 @@ import ui.RoundedButton;
 import ui.StatusPill;
 import ui.Theme;
 import utils.GameSnapshot;
+import utils.RoomInfo;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -12,6 +13,11 @@ import javax.swing.border.LineBorder;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 实验五：UDP“多人在线数字炸弹”服务器控制台（图形界面）。
@@ -47,12 +53,12 @@ public class BombGameServerGUI implements BombGameServer.Listener {
     private StatusPill serverPill;
     private volatile BombGameServer server;
 
-    // 快照合并渲染：STATE 是高频全量广播，逐条排队会把 EDT 灌满。
-    // 只保留最新一份待渲染快照，队列里最多一个渲染任务。
-    private final java.util.concurrent.atomic.AtomicReference<GameSnapshot> pendingSnapshot
-            = new java.util.concurrent.atomic.AtomicReference<>();
-    private final java.util.concurrent.atomic.AtomicBoolean renderQueued
-            = new java.util.concurrent.atomic.AtomicBoolean(false);
+    // 多房间：每个房间只保留最新一份快照（旧快照无渲染价值），
+    // 再叠加房间列表，合并成一屏显示。STATE 是高频广播，逐条排队会把 EDT 灌满，
+    // 因此队列里最多只有一个渲染任务。
+    private final Map<String, GameSnapshot> roomSnapshots = new ConcurrentHashMap<>();
+    private volatile List<RoomInfo> roomList = new ArrayList<>();
+    private final AtomicBoolean renderQueued = new AtomicBoolean(false);
 
     public BombGameServerGUI() {
         if (mainPanel == null) {
@@ -194,6 +200,8 @@ public class BombGameServerGUI implements BombGameServer.Listener {
         portField.setEnabled(true);
         stopBtn.setText("启动服务器");
         startBtn.setEnabled(false);
+        roomSnapshots.clear();
+        roomList = new ArrayList<>();
         playerListPanel.updateSnapshot(null);
         roundLabel.setText("服务器已停止");
         hintLabel.setText("");
@@ -228,60 +236,89 @@ public class BombGameServerGUI implements BombGameServer.Listener {
     }
 
     @Override
-    public void onSnapshot(GameSnapshot snapshot) {
-        if (snapshot == null) {
+    public void onSnapshot(String roomId, GameSnapshot snapshot) {
+        if (snapshot == null || roomId == null) {
             return;
         }
-        pendingSnapshot.set(snapshot);          // 旧快照无渲染价值，只留最新
+        roomSnapshots.put(roomId, snapshot);    // 旧快照无渲染价值，只留最新
+        scheduleRender();
+    }
+
+    @Override
+    public void onRooms(List<RoomInfo> rooms) {
+        roomList = rooms == null ? new ArrayList<>() : new ArrayList<>(rooms);
+        // 房间列表里已经没有的房间，快照一起丢掉，免得玩家列表里留幽灵
+        roomSnapshots.keySet().removeIf(id -> {
+            for (RoomInfo r : roomList) {
+                if (r.getId().equals(id)) {
+                    return false;
+                }
+            }
+            return true;
+        });
+        scheduleRender();
+    }
+
+    /** 合并渲染：队列里最多一个任务，先放开标志再渲染，期间到达的新变化会自行再排一次 */
+    private void scheduleRender() {
         if (renderQueued.compareAndSet(false, true)) {
             SwingUtilities.invokeLater(() -> {
-                renderQueued.set(false);        // 先放开标志：期间到达的新快照会自行再排一次
-                GameSnapshot latest = pendingSnapshot.getAndSet(null);
-                if (latest != null) {
-                    refreshFromSnapshot(latest);
-                }
+                renderQueued.set(false);
+                refreshFromRooms();
             });
         }
     }
 
-    private void refreshFromSnapshot(GameSnapshot s) {
-        if (s == null) return;
+    /**
+     * 把所有房间合并成一屏：
+     *   - 玩家列表：每行前缀房间号，一眼看出谁在哪个房间；
+     *   - 顶部：房间数与在线人数；
+     *   - 提示：每个房间当前的状态（等人 / 倒计时 / 对局中 / 已结束）。
+     */
+    private void refreshFromRooms() {
         BombGameServer srv = server;
         boolean running = srv != null && srv.isRunning();
+        List<RoomInfo> rooms = roomList;
 
-        playerListPanel.setHeader("玩家列表 · " + s.getPlayers().size() + " 人");
-        playerListPanel.updateSnapshot(s);
+        GameSnapshot merged = new GameSnapshot();
+        merged.setPhase(GameSnapshot.Phase.LOBBY);
+        List<GameSnapshot.PlayerView> all = new ArrayList<>();
+        for (RoomInfo r : rooms) {
+            GameSnapshot s = roomSnapshots.get(r.getId());
+            if (s == null) {
+                continue;
+            }
+            for (GameSnapshot.PlayerView v : s.getPlayers()) {
+                all.add(new GameSnapshot.PlayerView(r.getId() + "·" + v.getName(),
+                        v.getJoinOrder(), v.getGuessCount(), v.isAlive()));
+            }
+        }
+        merged.setPlayers(all);
 
-        int aliveCount = 0;
-        for (GameSnapshot.PlayerView v : s.getPlayers()) {
-            if (v.isAlive()) aliveCount++;
+        playerListPanel.setHeader("房间 " + rooms.size() + " 个 · 在线 " + all.size() + " 人");
+        playerListPanel.updateSnapshot(merged);
+
+        roundLabel.setText(rooms.isEmpty()
+                ? "暂无房间 · 等待玩家创建"
+                : "房间 " + rooms.size() + " 个 · 在线 " + all.size() + " 人");
+
+        if (rooms.isEmpty()) {
+            hintLabel.setText("客户端连上后会看到房间列表，可新建房间或加入已有房间");
+        } else {
+            StringBuilder detail = new StringBuilder();
+            for (RoomInfo r : rooms) {
+                if (detail.length() > 0) {
+                    detail.append("　·　");
+                }
+                detail.append(r.getId()).append(' ').append(r.statusText());
+            }
+            hintLabel.setText(detail.toString());
         }
 
-        String roundText;
-        String hintText;
-        switch (s.getPhase()) {
-            case LOBBY:
-                roundText = "等待开局 · " + s.getPlayers().size() + " 人待命";
-                hintText = s.getPlayers().size() >= 2
-                        ? "人数已够，点【开始新一局】开局"
-                        : "至少需要 2 名玩家才能开始（当前 " + s.getPlayers().size() + " 人）";
-                break;
-            case PLAYING:
-                roundText = "🎮 第 " + s.getRoundNumber() + " 局 · 存活 " + aliveCount + " 人";
-                hintText = "进行中：轮到 " + s.getCurrentPlayer() + " 猜测";
-                break;
-            default: // OVER
-                roundText = "第 " + s.getRoundNumber() + " 局结束 · 赢家："
-                        + (s.getWinner() == null ? "无" : s.getWinner());
-                hintText = "本局已结束，可点【开始新一局】再战";
-                break;
-        }
-        roundLabel.setText(roundText);
-        hintLabel.setText(hintText);
-        startBtn.setEnabled(running && s.getPhase() != GameSnapshot.Phase.PLAYING
-                && s.getPlayers().size() >= 2);
+        // 【开始新一局】= 让所有人数够的房间立刻开局（不等自动倒计时）
+        startBtn.setEnabled(running && !rooms.isEmpty());
 
-        if (running) {
+        if (running && srv != null) {
             serverPill.setText("运行中 · 端口 " + srv.getBoundPort());
             serverPill.setColor(Theme.GREEN);
         }

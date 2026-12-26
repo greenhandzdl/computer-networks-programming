@@ -48,8 +48,9 @@ public class GameSnapshot implements Serializable {
     private List<PlayerView> players = new ArrayList<>();
     private String lastGuesser;
     private Integer lastNumber;
-    private int lowHint = 1;           // 由公开反馈推算的当前可能范围下界
-    private int highHint = 1000;       // 上界
+    private int lowHint = 1;           // 由公开反馈推算的当前可能范围下界（引擎总会覆盖）
+    private int highHint = 1000;       // 上界（同上，这里只是手工构造 DTO 时的默认值）
+    private Integer startsInSeconds;   // 自动开局倒计时（null = 没有倒计时）
 
     public Phase getPhase() { return phase; }
     public void setPhase(Phase phase) { this.phase = phase; }
@@ -67,6 +68,9 @@ public class GameSnapshot implements Serializable {
     public void setLastGuesser(String lastGuesser) { this.lastGuesser = lastGuesser; }
     public Integer getLastNumber() { return lastNumber; }
     public void setLastNumber(Integer lastNumber) { this.lastNumber = lastNumber; }
+    /** 自动开局倒计时秒数（null = 没有倒计时）；房间人数够了就会开始倒数 */
+    public Integer getStartsInSeconds() { return startsInSeconds; }
+    public void setStartsInSeconds(Integer startsInSeconds) { this.startsInSeconds = startsInSeconds; }
     public int getLowHint() { return lowHint; }
     public void setLowHint(int lowHint) { this.lowHint = lowHint; }
     public int getHighHint() { return highHint; }

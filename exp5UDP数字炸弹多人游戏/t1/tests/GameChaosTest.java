@@ -56,11 +56,14 @@ import java.util.function.BooleanSupplier;
  *      按 15% 丢包、10% 重复、0–80ms 随机延迟转发，验证应用层重发/去重让 8 人 × 15 次
  *      猜测全部成功，且服务器侧的有效猜测次数没有被重复报文灌水；
  *   B. 恶意发包：绕过客户端直接构造字节（原始 DatagramSocket / Socket），覆盖非法命令、
- *      随机字节、半截报文、伪造 sender/number/seq、并发重复报文、对局中 JOIN，
+ *      随机字节、半截报文、伪造 sender/number/seq、并发重复报文、对局中 JOIN（重复加入 / 跨房 / 新人），
  *      逐项断言服务器不崩且随后仍能正常服务；
- *   C. 高负载 + Swing EDT 响应度：40 个客户端并发 JOIN 后狂发 GUESS/HEARTBEAT 20 秒，
+ *   C. 高负载 + Swing EDT 响应度：1 个客户端建房 + 39 个客户端并发 JOIN 后狂发 GUESS/HEARTBEAT 20 秒，
  *      统计吞吐与 ACK 延迟；再用真实界面组件在 EDT 上灌入 20000 条更新，
  *      用 50ms 定时器测量 EDT 的最大卡顿间隔（< 500ms 视为界面不会被卡死）。
+ *
+ * 多房间协议：每个场景先由第一个客户端 ROOM_CREATE 建房，其余客户端带房间号 JOIN；
+ * 自动开局与单人房解散都用极大值关闭，开局仍由显式 startNewGame() 驱动。
  *
  * 风格与 GameIntegrationTest 保持一致：static passed/failed + check(boolean, String)，
  * 每个场景一个方法，main 依次调用并 System.exit(failed == 0 ? 0 : 1)。
@@ -97,6 +100,8 @@ public class GameChaosTest {
         final BlockingQueue<GameMessage> queue = new LinkedBlockingQueue<>();
         final AtomicReference<GameSnapshot> lastSnapshot = new AtomicReference<>();
         final CountDownLatch joinedLatch = new CountDownLatch(1);
+        /** JOIN_OK 带回的房间号（新协议：房间内所有报文都带 room） */
+        volatile String roomId;
         final Map<Integer, Long> sendNanos = new ConcurrentHashMap<>();
         final AtomicLong sent = new AtomicLong();
         final AtomicLong received = new AtomicLong();
@@ -133,10 +138,11 @@ public class GameChaosTest {
                 queue.offer(msg);
             } else if (cmd == GameMessage.Command.JOIN_OK || cmd == GameMessage.Command.JOIN_FAIL
                     || cmd == GameMessage.Command.GAME_OVER || cmd == GameMessage.Command.DISCONNECT
-                    || cmd == GameMessage.Command.SYSTEM) {
+                    || cmd == GameMessage.Command.SYSTEM || cmd == GameMessage.Command.ROOM_LIST) {
                 queue.offer(msg);
             }
             if (cmd == GameMessage.Command.JOIN_OK) {
+                roomId = msg.getRoom();
                 joinedLatch.countDown();
             }
             if ((cmd == GameMessage.Command.STATE || cmd == GameMessage.Command.GAME_OVER)
@@ -199,6 +205,19 @@ public class GameChaosTest {
             return null;
         }
 
+        /** 等待加入结果（JOIN_OK / JOIN_FAIL），其它报文丢弃 */
+        GameMessage awaitJoinOutcome(long timeoutMs) throws InterruptedException {
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                GameMessage m = queue.poll(50, TimeUnit.MILLISECONDS);
+                if (m != null && (m.getCommand() == GameMessage.Command.JOIN_OK
+                        || m.getCommand() == GameMessage.Command.JOIN_FAIL)) {
+                    return m;
+                }
+            }
+            return null;
+        }
+
         void close() {
             client.close();
         }
@@ -206,8 +225,12 @@ public class GameChaosTest {
 
     // ==================== 通用小工具 ==================== 
 
-    private static BombGameServer startServer(long userTimeoutMs, long janitorIntervalMs) throws Exception {
-        BombGameServer server = new BombGameServer(0, userTimeoutMs, janitorIntervalMs); // 端口 0 = 自动分配
+    /** 关掉自动开局与单人房解散：给一个极大的时间，房间生命周期完全由测试驱动 */
+    private static final long DISABLED_MS = Long.MAX_VALUE / 4;
+
+    private static BombGameServer startServer(long userTimeoutMs) throws Exception {
+        // 端口 0 = 自动分配；autoStartMs / soloGraceMs 传极大值 → 只能手动 startNewGame()、单人房不解散
+        BombGameServer server = new BombGameServer(0, userTimeoutMs, DISABLED_MS, DISABLED_MS);
         Thread t = new Thread(server::start, "chaos-server");
         t.setDaemon(true);
         t.start();
@@ -232,13 +255,21 @@ public class GameChaosTest {
      */
     private static Integer peekBomb(BombGameServer server) {
         try {
-            java.lang.reflect.Field coreField = BombGameServer.class.getDeclaredField("core");
-            coreField.setAccessible(true);
-            Object core = coreField.get(server);
-            Object engine = core.getClass().getMethod("getEngine").invoke(core);
-            java.lang.reflect.Field bombField = engine.getClass().getDeclaredField("bomb");
-            bombField.setAccessible(true);
-            return (Integer) bombField.get(engine);
+            // 多房间之后炸弹在“某个房间”的引擎里：BombGameServer.rooms → RoomManager.rooms() → GameRoom.getEngine()
+            java.lang.reflect.Field roomsField = BombGameServer.class.getDeclaredField("rooms");
+            roomsField.setAccessible(true);
+            Object manager = roomsField.get(server);
+            Collection<?> roomList = (Collection<?>) manager.getClass().getMethod("rooms").invoke(manager);
+            for (Object room : roomList) {
+                Object engine = room.getClass().getMethod("getEngine").invoke(room);
+                java.lang.reflect.Field bombField = engine.getClass().getDeclaredField("bomb");
+                bombField.setAccessible(true);
+                Integer bomb = (Integer) bombField.get(engine);
+                if (bomb != null) {
+                    return bomb;   // 只有对局中的房间才有炸弹；场景 A/B 里只有一个房间
+                }
+            }
+            return null;
         } catch (Throwable t) {
             return null;
         }
@@ -729,11 +760,11 @@ public class GameChaosTest {
         return null;
     }
 
-    /** 用原始连接伪造一次 JOIN，返回服务器的回包（JOIN_OK / JOIN_FAIL / null） */
-    private static GameMessage rawJoin(String host, int port, String sender) throws Exception {
+    /** 用原始连接伪造一次 JOIN（带房间号），返回服务器的回包（JOIN_OK / JOIN_FAIL / null） */
+    private static GameMessage rawJoin(String host, int port, String roomId, String sender) throws Exception {
         RawPeer p = openRawPeer(host, port);
         try {
-            p.sendMessage(new GameMessage(GameMessage.Command.JOIN, sender, "伪造加入"));
+            p.sendMessage(new GameMessage(GameMessage.Command.JOIN, sender, "伪造加入").setRoom(roomId));
             long deadline = System.currentTimeMillis() + 2000;
             while (System.currentTimeMillis() < deadline) {
                 GameMessage m = p.receive(Math.max(50, deadline - System.currentTimeMillis()));
@@ -790,7 +821,7 @@ public class GameChaosTest {
         Map<String, AtomicInteger> seqs = new ConcurrentHashMap<>();
         try {
             // 心跳超时放宽到 60s：弱网里心跳本身就丢，不能拿它误判掉线
-            server = startServer(60000, 10000);
+            server = startServer(60000);
             relay = new ChaosRelay("127.0.0.1", server.getBoundPort(), 0.15, 0.10, 80);
             System.out.println("    服务器端口 " + server.getBoundPort() + "，中转端口 " + relay.getPort());
 
@@ -799,9 +830,11 @@ public class GameChaosTest {
                 clients.put(n, new TestClient("127.0.0.1", relay.getPort(), n));
             }
             long joinDeadline = System.currentTimeMillis() + 20000;
-            boolean allJoined = true;
-            for (String n : names) {
-                allJoined &= reliableJoin(clients.get(n), joinDeadline);
+            // 第一个客户端建房，其余客户端带房间号加入；弱网下建房与加入都靠测试侧重发
+            String roomId = reliableCreateRoom(clients.get(names[0]), "弱网房", joinDeadline);
+            boolean allJoined = roomId != null;
+            for (int i = 1; i < names.length; i++) {
+                allJoined &= reliableJoin(clients.get(names[i]), roomId, joinDeadline);
             }
             check(allJoined, "8 名客户端经中转全部加入成功（JOIN_OK）");
             BombGameServer srv = server;   // lambda 捕获需要 effectively final 的引用
@@ -912,13 +945,36 @@ public class GameChaosTest {
     }
 
     /**
-     * 可靠加入：UDP 下 JOIN / JOIN_OK 没有应用层重发（只有 GUESS 有），
-     * 15% 丢包时单次 JOIN 有约 28% 的概率失败，因此测试侧反复重发直到成功。
-     * 这条同时记录了产品现状：加入阶段本身不具备重传能力。
+     * 可靠建房：ROOM_CREATE / JOIN_OK 与 JOIN 一样没有应用层重发（只有 GUESS 有），
+     * 15% 丢包时单次请求有约 28% 的概率失败，因此测试侧反复重试。
+     * 若 CREATE 已成功但 JOIN_OK 丢了，服务器会回“你已在房间中”的 JOIN_FAIL；
+     * 此时再查一次房间列表，把自己刚建的房间号找回来（本场景只有这一个房间）。
      */
-    private static boolean reliableJoin(TestClient c, long deadline) throws InterruptedException {
+    private static String reliableCreateRoom(TestClient creator, String roomName, long deadline)
+            throws InterruptedException {
         while (System.currentTimeMillis() < deadline) {
-            c.send(new GameMessage(GameMessage.Command.JOIN, c.name, ""));
+            creator.send(new GameMessage(GameMessage.Command.ROOM_CREATE, creator.name, roomName));
+            GameMessage outcome = creator.awaitJoinOutcome(600);
+            if (outcome != null && outcome.getCommand() == GameMessage.Command.JOIN_OK) {
+                return outcome.getRoom();
+            }
+            creator.send(new GameMessage(GameMessage.Command.ROOM_LIST_REQUEST, creator.name, ""));
+            GameMessage list = creator.awaitCommand(GameMessage.Command.ROOM_LIST, 600);
+            if (list != null && list.getRooms() != null && !list.getRooms().isEmpty()) {
+                return list.getRooms().get(0).getId();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 可靠加入：新协议下 JOIN 要带房间号；JOIN 本身没有应用层重发（只有 GUESS 有），
+     * 15% 丢包时单次 JOIN 有约 28% 的概率失败，因此测试侧反复重发直到成功。
+     * 重复 JOIN 同一个房间是幂等的（服务器仍回 JOIN_OK），所以重发不会重复建号。
+     */
+    private static boolean reliableJoin(TestClient c, String roomId, long deadline) throws InterruptedException {
+        while (System.currentTimeMillis() < deadline) {
+            c.send(new GameMessage(GameMessage.Command.JOIN, c.name, "").setRoom(roomId));
             if (c.awaitJoined(500)) {
                 return true;
             }
@@ -930,18 +986,22 @@ public class GameChaosTest {
 
     private static void testMaliciousPackets() throws Exception {
         System.out.println("场景 B：恶意发包（绕过客户端直接构造字节，当前协议 " + configure.protocolName() + "）");
-        BombGameServer server = startServer(60000, 10000);
+        BombGameServer server = startServer(60000);
         int port = server.getBoundPort();
         Map<String, TestClient> clients = new LinkedHashMap<>();
         Map<String, AtomicInteger> seqs = new ConcurrentHashMap<>();
+        TestClient lobbyOwner = null;   // 大厅里的第二个房间的房主：对局中不能加入，昵称规则只能在大厅观察
+        String lobbyRoom = null;
         try {
             String[] names = {"合法甲", "合法乙", "合法丙"};
             for (String n : names) {
                 clients.put(n, new TestClient("127.0.0.1", port, n));
             }
-            boolean joined = true;
-            for (TestClient c : clients.values()) {
-                joined &= join(c, 4000);
+            // 合法甲建房，合法乙/丙带房间号加入
+            String roomId = createRoom(clients.get(names[0]), "混沌测试房", 5000);
+            boolean joined = roomId != null;
+            for (int i = 1; i < names.length; i++) {
+                joined &= join(clients.get(names[i]), roomId, 4000);
             }
             check(joined, "3 名合法客户端加入成功");
             check(server.startNewGame(), "服务器开始新一局（进入 PLAYING）");
@@ -994,7 +1054,7 @@ public class GameChaosTest {
                     // TCP 分帧：把一个合法帧拆成两段先后写出，服务器必须按 4 字节长度前缀重组
                     TcpRawPeer p = new TcpRawPeer("127.0.0.1", port);
                     try {
-                        byte[] payload = Translate.toBytes(new GameMessage(GameMessage.Command.JOIN, "半截甲", ""));
+                        byte[] payload = Translate.toBytes(new GameMessage(GameMessage.Command.ROOM_CREATE, "半截甲", "半截房"));
                         byte[] frame = new byte[payload.length + 4];
                         frame[0] = (byte) (payload.length >>> 24);
                         frame[1] = (byte) (payload.length >>> 16);
@@ -1018,10 +1078,14 @@ public class GameChaosTest {
             // ---------- B3：伪造 sender ----------
             System.out.println("  B3 伪造 sender（昵称）");
             {
-                check(joinFails(port, ""), "空昵称 JOIN → JOIN_FAIL");
-                check(joinFails(port, "   "), "纯空格昵称 JOIN → JOIN_FAIL");
-                check(joinFails(port, "x".repeat(20)), "超长昵称（20 > 16）JOIN → JOIN_FAIL");
-                GameMessage spacing = rawJoin("127.0.0.1", port, "有 空格");
+                check(joinFails(port, roomId, ""), "空昵称 JOIN → JOIN_FAIL");
+                check(joinFails(port, roomId, "   "), "纯空格昵称 JOIN → JOIN_FAIL");
+                check(joinFails(port, roomId, "x".repeat(20)), "超长昵称（20 > 16）JOIN → JOIN_FAIL");
+                // 对局进行中不允许加入，昵称内部空格是否被接受只能在大厅（另一个房间）里观察
+                lobbyOwner = new TestClient("127.0.0.1", port, "副房主");
+                lobbyRoom = createRoom(lobbyOwner, "副房", 3000);
+                GameMessage spacing = lobbyRoom == null ? null
+                        : rawJoin("127.0.0.1", port, lobbyRoom, "有 空格");
                 check(spacing != null, "含内部空格的昵称 JOIN 得到明确回应（服务器不崩溃）");
                 if (spacing != null && spacing.getCommand() == GameMessage.Command.JOIN_OK) {
                     note("产品偏差：昵称 “有 空格” 被服务器接受（GameEngine.join 只校验 trim 后为空/超长，未校验内部空格）");
@@ -1174,21 +1238,34 @@ public class GameChaosTest {
             }
 
             // ---------- B7：对局中的 JOIN ----------
-            System.out.println("  B7 对局中的 JOIN");
+            System.out.println("  B7 对局中的 JOIN（新规则：不允许中途加入 / 同一昵称只能在一个房间）");
             {
                 GameSnapshot s = syncSnapshot(clients.values(), 3000);
                 String inGame = s == null ? null : s.getCurrentPlayer();
                 if (inGame == null) {
                     inGame = names[0];
                 }
-                check(joinFails(port, inGame), "对局中用已在局内的昵称（" + inGame + "）JOIN → JOIN_FAIL");
-                check(joinFails(port, ""), "对局中空 sender 的 JOIN → JOIN_FAIL");
-                GameMessage fresh = rawJoin("127.0.0.1", port, "局外新人");
-                if (fresh != null && fresh.getCommand() == GameMessage.Command.JOIN_OK) {
-                    note("产品偏差：对局中新昵称 JOIN 返回 JOIN_OK（GameEngine.join 仅在“同名且 PLAYING”时拒绝），"
-                            + "该玩家会进入名单但不参与本局");
-                }
-                check(fresh != null, "对局中新昵称 JOIN 得到明确回应（服务器不崩溃）");
+                TestClient inGameClient = clients.get(inGame);
+                GameSnapshot before = freshestSnapshot(clients.values());
+                int playersBefore = before == null ? -1 : before.getPlayers().size();
+
+                // 重复 JOIN 自己所在的房间是幂等的：仍回 JOIN_OK，且不会重复建号
+                GameMessage same = inGameClient == null ? null : rejoin(inGameClient, roomId);
+                GameSnapshot after = freshestSnapshot(clients.values());
+                check(same != null && same.getCommand() == GameMessage.Command.JOIN_OK
+                                && roomId.equals(same.getRoom())
+                                && after != null && after.getPlayers().size() == playersBefore,
+                        "对局中重复 JOIN 自己所在的房间 → JOIN_OK（幂等，不重复建号）");
+                check(joinFails(port, roomId, ""), "对局中空 sender 的 JOIN → JOIN_FAIL");
+
+                // 一个昵称同一时刻只能在一个房间；对局进行中也不允许新人加入
+                GameMessage cross = inGameClient == null ? null : rejoin(inGameClient, lobbyRoom);
+                GameMessage fresh = rawJoin("127.0.0.1", port, roomId, "局外新人");
+                check(cross != null && cross.getCommand() == GameMessage.Command.JOIN_FAIL
+                                && fresh != null && fresh.getCommand() == GameMessage.Command.JOIN_FAIL,
+                        "已在房间 A 的昵称再 JOIN 房间 B、对局中新昵称 JOIN 本房 → 均 JOIN_FAIL");
+                note("规则变化：旧版会把新昵称放进名单等下一局；新版对局进行中一律 JOIN_FAIL"
+                        + "（GameRoom.join 检查 PLAYING），已在本房的昵称 JOIN 别的房间也被拒绝");
                 check(probeHealthy(clients, seqs, bomb, 5000), "对局中 JOIN 后服务器仍能正常处理合法 GUESS");
             }
 
@@ -1232,19 +1309,34 @@ public class GameChaosTest {
             for (TestClient c : clients.values()) {
                 c.close();
             }
+            if (lobbyOwner != null) {
+                lobbyOwner.close();
+            }
             server.stop();
         }
     }
 
-    /** 用真实客户端加入一次 */
-    private static boolean join(TestClient c, long timeoutMs) throws InterruptedException {
-        c.send(new GameMessage(GameMessage.Command.JOIN, c.name, ""));
+    /** 用真实客户端建房：ROOM_CREATE（content = 房间名）→ JOIN_OK 带回新房间号 */
+    private static String createRoom(TestClient c, String roomName, long timeoutMs) throws InterruptedException {
+        c.send(new GameMessage(GameMessage.Command.ROOM_CREATE, c.name, roomName));
+        return c.awaitJoined(timeoutMs) ? c.roomId : null;
+    }
+
+    /** 用真实客户端带房间号加入一次（新协议：JOIN 必须带 room） */
+    private static boolean join(TestClient c, String roomId, long timeoutMs) throws InterruptedException {
+        c.send(new GameMessage(GameMessage.Command.JOIN, c.name, "").setRoom(roomId));
         return c.awaitJoined(timeoutMs);
     }
 
+    /** 用真实客户端重复 JOIN 指定房间，返回服务器的加入结果（JOIN_OK / JOIN_FAIL） */
+    private static GameMessage rejoin(TestClient c, String roomId) throws InterruptedException {
+        c.send(new GameMessage(GameMessage.Command.JOIN, c.name, "").setRoom(roomId));
+        return c.awaitJoinOutcome(2000);
+    }
+
     /** 用原始字节伪造一次 JOIN，判断服务器是否回 JOIN_FAIL */
-    private static boolean joinFails(int port, String sender) throws Exception {
-        GameMessage r = rawJoin("127.0.0.1", port, sender);
+    private static boolean joinFails(int port, String roomId, String sender) throws Exception {
+        GameMessage r = rawJoin("127.0.0.1", port, roomId, sender);
         return r != null && r.getCommand() == GameMessage.Command.JOIN_FAIL;
     }
 
@@ -1252,7 +1344,7 @@ public class GameChaosTest {
 
     private static void testHighLoadAndEdt() throws Exception {
         System.out.println("场景 C：高负载（40 客户端 × 20s）+ Swing EDT 响应度（20000 条界面更新 × 15s）");
-        BombGameServer server = startServer(60000, 10000);
+        BombGameServer server = startServer(60000);
         int port = server.getBoundPort();
         List<TestClient> clients = new CopyOnWriteArrayList<>();
         ExecutorService pool = Executors.newFixedThreadPool(48, r -> {
@@ -1261,16 +1353,22 @@ public class GameChaosTest {
             return t;
         });
         try {
-            // ---------- C1：40 个客户端并发 JOIN ----------
+            // ---------- C1：1 个客户端建房 + 39 个客户端并发 JOIN ----------
             int n = 40;
+            TestClient creator = new TestClient("127.0.0.1", port, "压测0");
+            clients.add(creator);
+            final String roomId = createRoom(creator, "压测房", 8000);
             CountDownLatch joined = new CountDownLatch(n);
-            for (int i = 0; i < n; i++) {
+            if (roomId != null) {
+                joined.countDown();
+            }
+            for (int i = 1; i < n; i++) {
                 final int idx = i;
                 pool.submit(() -> {
                     try {
                         TestClient c = new TestClient("127.0.0.1", port, "压测" + idx);
                         clients.add(c);
-                        if (join(c, 8000)) {
+                        if (join(c, roomId, 8000)) {
                             joined.countDown();
                         }
                     } catch (Exception e) {
@@ -1279,7 +1377,7 @@ public class GameChaosTest {
                 });
             }
             boolean allJoined = joined.await(20, TimeUnit.SECONDS);
-            check(allJoined, "40 个客户端并发 JOIN 全部成功");
+            check(allJoined, "40 个客户端加入同一房间全部成功（1 个建房 + 39 个并发 JOIN）");
             waitUntil(() -> server.getPlayerNames().size() >= n, 5000);
             check(server.getPlayerNames().size() >= n, "服务器记录了 " + server.getPlayerNames().size() + " 名玩家");
             check(server.startNewGame(), "压测对局开始");
@@ -1325,7 +1423,9 @@ public class GameChaosTest {
             TestClient probe = null;
             try {
                 probe = new TestClient("127.0.0.1", port, "收尾探针");
-                check(join(probe, 5000), "高负载结束后新客户端仍能正常加入（服务器未被打死）");
+                // 主房间还在对局中，新客户端不能中途加入；能成功建房并加入就说明服务器仍正常服务
+                check(createRoom(probe, "收尾房", 5000) != null,
+                        "高负载结束后新客户端仍能正常建房加入（服务器未被打死）");
             } finally {
                 if (probe != null) {
                     probe.close();
