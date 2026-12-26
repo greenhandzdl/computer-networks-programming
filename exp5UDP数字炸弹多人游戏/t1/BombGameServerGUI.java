@@ -345,7 +345,11 @@ public class BombGameServerGUI implements BombGameServer.Listener {
                     System.exit(0);
                 }
             });
-            frame.setMinimumSize(new Dimension(900, 620));
+            // 与客户端同理：最小尺寸 = max(设计下限, 布局最小尺寸 + 边距)
+            Dimension layoutMin = gui.getRootPanel().getMinimumSize();
+            frame.setMinimumSize(new Dimension(
+                    Math.max(920, layoutMin.width + 48),
+                    Math.max(620, layoutMin.height + 48)));
             frame.setSize(1020, 700);
             frame.setLocationRelativeTo(null);
             frame.setVisible(true);

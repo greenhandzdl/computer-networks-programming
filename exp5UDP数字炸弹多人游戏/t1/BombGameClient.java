@@ -654,7 +654,13 @@ public class BombGameClient {
                     System.exit(0);
                 }
             });
-            frame.setMinimumSize(new Dimension(900, 640));
+            // 最小尺寸取“设计下限”与“布局最小尺寸”的较大者：
+            // GridBagLayout 的最小尺寸是各控件最小尺寸之和，改了表单会自动跟随，
+            // 因此窗口缩到布局放不下时就会停住，而不是把输入行、玩家卡片挤成一团。
+            Dimension layoutMin = client.getRootPanel().getMinimumSize();
+            frame.setMinimumSize(new Dimension(
+                    Math.max(920, layoutMin.width + 48),
+                    Math.max(640, layoutMin.height + 48)));
             frame.setSize(1020, 720);
             frame.setLocationRelativeTo(null);
             frame.setVisible(true);
