@@ -42,8 +42,13 @@ public class PlayerListPanel extends JPanel {
         add(scroll, BorderLayout.CENTER);
     }
 
+    /** 列表标题（Bean 属性，可在 IDEA 设计器的属性表中直接修改） */
     public void setHeader(String text) {
         headerLabel.setText(text);
+    }
+
+    public String getHeader() {
+        return headerLabel.getText();
     }
 
     /** 设置“我”的昵称（列表中会标注（我）并高亮） */

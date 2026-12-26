@@ -24,8 +24,13 @@ public class GradientHeader extends JPanel {
         add(rightPanel, BorderLayout.EAST);
     }
 
+    /** 标题文案（Bean 属性，可在 IDEA 设计器的属性表中直接修改） */
     public void setTitle(String text) {
         titleLabel.setText(text);
+    }
+
+    public String getTitle() {
+        return titleLabel.getText();
     }
 
     /** 在标题栏右侧放置组件（如状态徽章） */

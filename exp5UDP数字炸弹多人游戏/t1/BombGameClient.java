@@ -95,21 +95,18 @@ public class BombGameClient {
     // ==================== 主题装配（两种模式都执行） ====================
 
     private void decorate() {
-        mainPanel.setBackground(Theme.BG);
-        bodyPanel.setBackground(Theme.BG);
+        // 静态配色（背景 / 前景 / 按钮风格）与文案全部定义在 BombGameClient.form 中，
+        // 想改颜色或标题直接在 IDEA 设计器里改即可；这里只处理表单表达不了的运行时样式
+        // （字体、边框、内边距、尺寸）与动态状态。
 
-        headerBar.setTitle("💣 数字炸弹 · 多人互动客户端");
         connPill = new StatusPill("未连接", Theme.GRAY);
         headerBar.setRight(connPill);
 
-        sidePanel.setBackground(Theme.BG);
         sidePanel.setBorder(new EmptyBorder(10, 12, 8, 4));
         sidePanel.setPreferredSize(new Dimension(276, 10));
 
-        mainCol.setBackground(Theme.BG);
         statusBanner.setOpaque(false);
         statusBanner.setFont(Theme.font(Font.BOLD, 15));
-        statusBanner.setForeground(Theme.TEXT_DIM);
         statusBanner.setText(DEFAULT_BANNER);
 
         logScroll.setBorder(new LineBorder(Theme.CARD_LINE, 1, true));
@@ -125,19 +122,14 @@ public class BombGameClient {
         styleField(guessField);
         guessField.setFont(Theme.font(Font.BOLD, 16));
 
-        inputPanel.setBackground(Theme.BG);
         inputPanel.setBorder(new EmptyBorder(6, 12, 12, 12));
         joinRow.setOpaque(false);
         guessRow.setOpaque(false);
 
-        joinBtn.setStyle(RoundedButton.Style.SUCCESS);
         joinBtn.setPreferredSize(new Dimension(118, 38));
-        guessBtn.setStyle(RoundedButton.Style.PRIMARY);
         guessBtn.setFont(Theme.font(Font.BOLD, 16));
         guessBtn.setPreferredSize(new Dimension(140, 44));
-        syncBtn.setStyle(RoundedButton.Style.GHOST);
         syncBtn.setPreferredSize(new Dimension(108, 36));
-        leaveBtn.setStyle(RoundedButton.Style.DANGER);
         leaveBtn.setPreferredSize(new Dimension(92, 36));
 
         joinBtn.setEnabled(true);
@@ -147,15 +139,14 @@ public class BombGameClient {
         guessField.setEnabled(false);
     }
 
+    /** 标签字体（颜色由 .form 的 <foreground> 定义） */
     private void styleLabel(JLabel label) {
         label.setOpaque(false);
-        label.setForeground(Theme.TEXT_DIM);
         label.setFont(Theme.font(Font.BOLD, 13));
     }
 
+    /** 输入框边框/字体/光标（背景与文字色由 .form 的 <background>/<foreground> 定义） */
     private void styleField(JTextField field) {
-        field.setBackground(Theme.FIELD_BG);
-        field.setForeground(Theme.TEXT);
         field.setCaretColor(Theme.TEXT);
         field.setSelectionColor(Theme.INDIGO);
         field.setBorder(BorderFactory.createCompoundBorder(

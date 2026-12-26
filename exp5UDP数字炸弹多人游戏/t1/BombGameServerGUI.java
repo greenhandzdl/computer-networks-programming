@@ -66,34 +66,27 @@ public class BombGameServerGUI implements BombGameServer.Listener {
     // ==================== 主题装配 ====================
 
     private void decorate() {
-        mainPanel.setBackground(Theme.BG);
-        bodyPanel.setBackground(Theme.BG);
+        // 静态配色（背景 / 前景 / 按钮风格）与文案全部定义在 BombGameServerGUI.form 中，
+        // 想改颜色或标题直接在 IDEA 设计器里改即可；这里只处理表单表达不了的运行时样式
+        // （字体、边框、内边距、尺寸）与动态状态。
 
-        headerBar.setTitle("💣 数字炸弹 · 服务器控制台");
         serverPill = new StatusPill("启动中…", Theme.AMBER);
         headerBar.setRight(serverPill);
 
-        sidePanel.setBackground(Theme.BG);
         sidePanel.setBorder(new EmptyBorder(10, 12, 8, 4));
         sidePanel.setPreferredSize(new Dimension(276, 10));
 
         roundLabel.setOpaque(false);
-        roundLabel.setForeground(Theme.SKY);
         roundLabel.setFont(Theme.font(Font.BOLD, 13));
         roundLabel.setBorder(new EmptyBorder(8, 6, 2, 6));
 
-        mainCol.setBackground(Theme.BG);
         logScroll.setBorder(new LineBorder(Theme.CARD_LINE, 1, true));
         logScroll.getViewport().setBackground(Theme.FIELD_BG);
 
-        controlPanel.setBackground(Theme.BG);
         controlPanel.setBorder(new EmptyBorder(8, 12, 12, 12));
 
         portLabel.setOpaque(false);
-        portLabel.setForeground(Theme.TEXT_DIM);
         portLabel.setFont(Theme.font(Font.BOLD, 13));
-        portField.setBackground(Theme.FIELD_BG);
-        portField.setForeground(Theme.TEXT);
         portField.setCaretColor(Theme.TEXT);
         portField.setBorder(BorderFactory.createCompoundBorder(
                 new LineBorder(Theme.CARD_LINE, 1, true),
@@ -101,14 +94,11 @@ public class BombGameServerGUI implements BombGameServer.Listener {
         portField.setFont(Theme.font(Font.BOLD, 14));
         portField.setPreferredSize(new Dimension(80, 36));
 
-        startBtn.setStyle(RoundedButton.Style.PRIMARY);
         startBtn.setPreferredSize(new Dimension(130, 40));
         startBtn.setEnabled(false);
-        stopBtn.setStyle(RoundedButton.Style.DANGER);
         stopBtn.setPreferredSize(new Dimension(130, 40));
 
         hintLabel.setOpaque(false);
-        hintLabel.setForeground(Theme.TEXT_DIM);
         hintLabel.setFont(Theme.font(Font.PLAIN, 13));
     }
 

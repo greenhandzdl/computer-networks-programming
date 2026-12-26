@@ -14,7 +14,7 @@
             <preferred-size width="10" height="60"/>
           </grid>
         </constraints>
-        <properties/>
+        <properties><title value="💣 数字炸弹 · 服务器控制台"/></properties>
         <border type="none"/>
       </component>
       <grid id="b1002" binding="bodyPanel" layout-manager="GridLayoutManager" row-count="1" column-count="2" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
@@ -39,7 +39,7 @@
                 <constraints>
                   <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="7" hsize-policy="7" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
                 </constraints>
-                <properties/>
+                <properties><header value="玩家列表"/></properties>
                 <border type="none"/>
               </component>
               <component id="b1005" class="javax.swing.JLabel" binding="roundLabel">
@@ -117,7 +117,7 @@
                 <preferred-size width="130" height="40"/>
               </grid>
             </constraints>
-            <properties>
+            <properties><style value="PRIMARY"/>
               <text value="开始新一局"/>
             </properties>
             <border type="none"/>
@@ -128,7 +128,7 @@
                 <preferred-size width="130" height="40"/>
               </grid>
             </constraints>
-            <properties>
+            <properties><style value="DANGER"/>
               <text value="停止服务器"/>
             </properties>
             <border type="none"/>

@@ -14,7 +14,7 @@
             <preferred-size width="10" height="60"/>
           </grid>
         </constraints>
-        <properties/>
+        <properties><title value="💣 数字炸弹 · 多人互动客户端"/></properties>
         <border type="none"/>
       </component>
       <grid id="a1002" binding="bodyPanel" layout-manager="GridLayoutManager" row-count="1" column-count="2" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
@@ -39,7 +39,7 @@
                 <constraints>
                   <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="7" hsize-policy="7" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
                 </constraints>
-                <properties/>
+                <properties><header value="玩家列表"/></properties>
                 <border type="none"/>
               </component>
             </children>
@@ -56,7 +56,7 @@
                 <constraints>
                   <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="6" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
-                <properties><foreground color="15331064"/>
+                <properties><foreground color="9216196"/>
                   <text value="输入昵称加入游戏 · 轮流猜 1–1000 的数字 · 命中炸弹者淘汰"/>
                 </properties>
                 <border type="none"/>
@@ -172,7 +172,7 @@
                     <preferred-size width="118" height="38"/>
                   </grid>
                 </constraints>
-                <properties>
+                <properties><style value="SUCCESS"/>
                   <text value="加入游戏"/>
                 </properties>
                 <border type="none"/>
@@ -211,7 +211,7 @@
                     <preferred-size width="140" height="44"/>
                   </grid>
                 </constraints>
-                <properties>
+                <properties><style value="PRIMARY"/>
                   <text value="猜！"/>
                 </properties>
                 <border type="none"/>
@@ -222,7 +222,7 @@
                     <preferred-size width="108" height="36"/>
                   </grid>
                 </constraints>
-                <properties>
+                <properties><style value="GHOST"/>
                   <text value="同步状态"/>
                 </properties>
                 <border type="none"/>
@@ -233,7 +233,7 @@
                     <preferred-size width="92" height="36"/>
                   </grid>
                 </constraints>
-                <properties>
+                <properties><style value="DANGER"/>
                   <text value="退出"/>
                 </properties>
                 <border type="none"/>

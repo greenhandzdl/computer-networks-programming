@@ -71,6 +71,25 @@ Java 侧只保留 `decorate()`（动态主题：标题、状态胶囊、字体�
 > 用 `javac` / `run.py` 启动 GUI 不会崩溃，但会提示改在 IDEA 中运行；
 > 命令行版请用 `BombGameServer`，自动化验证请用 `run.py --test` 与 `run.py -n 20`。
 
+### 在设计器里能直接改什么
+
+`ui.*` 下的自定义组件都写成了标准 Bean（public 无参构造 + getter/setter），
+所以它们在 IDEA 设计器的属性表里**可以直接修改**，保存后即生效：
+
+| 组件 | 可改属性 | 作用 |
+|------|----------|------|
+| `ui.GradientHeader` | `title` | 顶部标题文案 |
+| `ui.PlayerListPanel` | `header` | 玩家列表标题（运行时会自动追加人数） |
+| `ui.RoundedButton` | `style` | PRIMARY / ACCENT / SUCCESS / DANGER / GHOST 五种配色 |
+| 任意容器 / 标签 / 输入框 | `background`、`foreground` | 主题配色（深蓝底、输入框底色、文字色） |
+
+> **JDK 版本要求（重要）**：IDEA 的 GUI 设计器运行在它自带的 JBR（Java 25，最高只识别
+> class 文件版本 69）中。若工程用 Java 26/27 编译，生成的 class 是版本 70/71，设计器会报
+> `class file version 71.0 ... only recognizes class file versions up to 69.0` 并拒绝加载
+> `ui.*` 组件，表现为“窗体文件无效”、组件树空白。
+> 本工程已设为 **JDK 23**（`File → Project Structure → Project SDK`），请勿改回 26+。
+> 修改 SDK 后需 `Build → Rebuild Project` 一次，让 `out/` 下的 class 重新生成。
+
 ## 界面设计（“深夜街机”主题）
 
 深蓝底（#0B1220）+ 靛蓝→紫罗兰渐变标题栏，多彩强调色区分语义：
