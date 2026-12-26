@@ -5,10 +5,10 @@ import ui.RangeDisplay;
 import ui.RoundedButton;
 import ui.StatusPill;
 import ui.Theme;
-import util.GameEngine;
-import util.GameMessage;
-import util.GameSnapshot;
-import util.ClientTransport;
+import utils.GameEngine;
+import utils.GameMessage;
+import utils.GameSnapshot;
+import utils.ClientTransport;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -85,7 +85,10 @@ public class BombGameClient {
     private final java.util.concurrent.atomic.AtomicBoolean renderQueued
             = new java.util.concurrent.atomic.AtomicBoolean(false);
 
-    private static final String DEFAULT_BANNER = "输入昵称加入游戏 · 轮流猜 1–1000 的数字 · 命中炸弹者淘汰";
+    /** 横幅里的范围文案取自当前规则，改规则后自动跟随 */
+    private static final String DEFAULT_BANNER =
+            "输入昵称加入游戏 · 轮流猜 " + configure.RULES.minNumber + "–" + configure.RULES.maxNumber
+                    + " 的数字 · 命中炸弹者淘汰";
 
     public BombGameClient() {
         if (mainPanel == null) {
@@ -264,8 +267,10 @@ public class BombGameClient {
             logPane.error("请输入有效数字");
             return;
         }
-        if (number < GameEngine.MIN_NUMBER || number > GameEngine.MAX_NUMBER) {
-            logPane.error("数字必须在 " + GameEngine.MIN_NUMBER + "–" + GameEngine.MAX_NUMBER + " 之间");
+        // 本地校验只拦截明显不可能的输入；范围取自 configure.RULES，
+        // 改规则后客户端自动跟随，不会出现“服务端允许、客户端却拦下”的情况
+        if (number < configure.RULES.minNumber || number > configure.RULES.maxNumber) {
+            logPane.error("数字必须在 " + configure.RULES.minNumber + "–" + configure.RULES.maxNumber + " 之间");
             return;
         }
         GameSnapshot s = snapshot;   // 已被排除的范围不必发出去，省一次往返
@@ -375,7 +380,9 @@ public class BombGameClient {
                 joinBtn.setText("已加入 ✓");
                 connPill.setText("已加入");
                 connPill.setColor(Theme.GREEN);
-                logPane.join("欢迎加入数字炸弹！轮流猜 1–1000，命中炸弹者淘汰，最后存活者获胜。");
+                // 文案由服务器按当前规则生成（自定义范围时不会再说 1–1000），这里原样显示
+                String welcome = msg.getContent();
+                logPane.join(welcome == null || welcome.isEmpty() ? "欢迎加入数字炸弹！" : welcome);
                 syncBtn.setEnabled(true);
                 leaveBtn.setEnabled(true);
                 guessField.setEnabled(true);

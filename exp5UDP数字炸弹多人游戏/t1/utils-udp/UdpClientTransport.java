@@ -1,8 +1,8 @@
 package utils.udp;
 
-import util.ClientTransport;
-import util.GameMessage;
-import util.Translate;
+import utils.ClientTransport;
+import utils.GameMessage;
+import utils.Translate;
 
 import java.io.IOException;
 import java.net.DatagramPacket;

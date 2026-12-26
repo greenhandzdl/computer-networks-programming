@@ -1,9 +1,9 @@
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import util.GameEngine;
-import util.GameMessage;
-import util.GameRules;
-import util.GameSnapshot;
+import utils.GameEngine;
+import utils.GameMessage;
+import utils.GameRules;
+import utils.GameSnapshot;
 
 import java.util.Random;
 
@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 实验五：可调规则 GameRules 与“规则如何改变引擎行为”。
  *
- * 玩法规则（数字范围、最少开局人数、昵称长度上限）全部来自 util.GameRules，
+ * 玩法规则（数字范围、最少开局人数、昵称长度上限）全部来自 utils.GameRules，
  * 本测试验证改规则时：构造校验、引擎取值、拒绝逻辑、开局条件都跟着走，
  * 并且默认值没有在各处漂移。
  */
@@ -56,15 +56,24 @@ class GameRulesTest {
     }
 
     @Test
-    @DisplayName("GameEngine 的默认常量与 GameRules.standard() 保持一致（别名未漂移）")
-    void constantsDoNotDrift() {
-        GameRules r = GameRules.standard();
-        assertEquals(r.minNumber, GameEngine.MIN_NUMBER);
-        assertEquals(r.maxNumber, GameEngine.MAX_NUMBER);
-        assertEquals(r.maxNameLength, GameEngine.MAX_NAME_LENGTH);
-        // 客户端做本地范围校验时读的正是 configure.RULES
-        assertEquals(GameRules.standard().minNumber, configure.RULES.minNumber);
-        assertEquals(GameRules.standard().maxNumber, configure.RULES.maxNumber);
+    @DisplayName("全系统只有一个规则来源：GameEngine 不再自带范围常量，只使用传入的规则")
+    void singleSourceOfTruth() {
+        // 引擎里没有任何写死的范围：传什么规则就用什么范围
+        GameEngine e = new GameEngine(null, null, new GameRules(1, 10, 2, 8));
+        e.join("甲");
+        e.join("乙");
+        e.startGame();
+        // PLAYING 阶段快照刻意隐藏炸弹（getBomb() 为 null），因此直接看有效范围即可
+        assertEquals(1, e.snapshot().getLowHint(), "有效范围下界应取自传入规则");
+        assertEquals(10, e.snapshot().getHighHint(), "有效范围上界应取自传入规则");
+        assertEquals(0, e.getGuessCount("甲"));
+        // 客户端做本地范围校验、横幅文案读的正是 configure.RULES，改规则自动跟随。
+        // 注意 GameRules 没有重写 equals（值对象语义不重要），因此逐字段比较。
+        GameRules std = GameRules.standard();
+        assertEquals(std.minNumber, configure.RULES.minNumber);
+        assertEquals(std.maxNumber, configure.RULES.maxNumber);
+        assertEquals(std.minPlayers, configure.RULES.minPlayers);
+        assertEquals(std.maxNameLength, configure.RULES.maxNameLength);
     }
 
     @Test

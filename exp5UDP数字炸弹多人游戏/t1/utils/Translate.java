@@ -1,4 +1,4 @@
-package util;
+package utils;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -8,7 +8,7 @@ import java.io.ObjectOutputStream;
 
 /**
  * 序列化工具类：对象 <-> 字节数组，用于 UDP 报文传输。
- * 与实验四 util.Translate 相同的设计：把散落在收发两端的序列化代码抽取为静态方法。
+ * 与实验四 utils.Translate 相同的设计：把散落在收发两端的序列化代码抽取为静态方法。
  */
 public final class Translate {
     private Translate() {

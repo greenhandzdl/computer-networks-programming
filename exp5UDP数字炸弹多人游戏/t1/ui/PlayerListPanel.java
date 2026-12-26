@@ -1,6 +1,6 @@
 package ui;
 
-import util.GameSnapshot;
+import utils.GameSnapshot;
 
 import javax.swing.*;
 import java.awt.*;

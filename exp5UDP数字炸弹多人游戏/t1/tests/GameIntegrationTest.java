@@ -1,7 +1,7 @@
-import util.GameEngine;
-import util.GameMessage;
-import util.GameSnapshot;
-import util.ClientTransport;
+import utils.GameEngine;
+import utils.GameMessage;
+import utils.GameSnapshot;
+import utils.ClientTransport;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -294,7 +294,7 @@ public class GameIntegrationTest {
             if (s != null && s.getPhase() == GameSnapshot.Phase.PLAYING) {
                 int low = s.getLowHint();
                 int high = s.getHighHint();
-                int outside = low > GameEngine.MIN_NUMBER ? low - 1 : high + 1;
+                int outside = low > configure.RULES.minNumber ? low - 1 : high + 1;
                 int seqOut = offTurn.client.nextSeq();
                 offTurn.client.sendGuess(outside, seqOut);
                 GameMessage ackOut = offTurn.awaitAck(seqOut, 3000);

@@ -1,11 +1,13 @@
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import util.Endpoint;
-import util.GameMessage;
-import util.GameRules;
-import util.GameServerCore;
-import util.GameSnapshot;
-import util.ServerTransport;
+import utils.Endpoint;
+import utils.GameMessage;
+import utils.GameRules;
+import utils.GameRoom;
+import utils.GameEngine;
+import utils.GameSnapshot;
+import utils.ServerTransport;
+import utils.Texts;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -19,17 +21,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 实验五：房间逻辑（GameServerCore）的去重与幂等——不依赖真实网络的确定性测试。
+ * 实验五：房间逻辑（GameRoom）的去重与幂等——不依赖真实网络的确定性测试。
  *
- * 用一个只记录发送内容的假传输层，直接对 GameServerCore 灌报文，
+ * 用一个只记录发送内容的假传输层，直接对 GameRoom 灌报文，
  * 因此可以精确断言"某个 seq 到底执行了几次"，不受网络抖动影响。
  *
  * 重点是那条回归用例：旧实现用"最近序号水位线"判重，任何人只要发一条
  * seq=Integer.MAX_VALUE 的合法猜测，就能把该玩家的水位线顶到最大值，
  * 之后他所有正常猜测都会被判成"重复"——只回 ACK、不执行，回合永久卡死。
  */
-@DisplayName("房间逻辑：去重与幂等")
-class ServerCoreDedupTest {
+@DisplayName("房间逻辑：去重、幂等与规则热切换")
+class GameRoomTest {
 
     // ==================== 假传输层 / 假对端 ====================
 
@@ -127,12 +129,12 @@ class ServerCoreDedupTest {
         return found;
     }
 
-    private static boolean isAlive(GameServerCore core, String name) {
+    private static boolean isAlive(GameRoom core, String name) {
         GameSnapshot.PlayerView v = core.getEngine().snapshot().findPlayer(name);
         return v != null && v.isAlive();
     }
 
-    private static List<String> alive(GameServerCore core) {
+    private static List<String> alive(GameRoom core) {
         List<String> names = new ArrayList<>();
         for (GameSnapshot.PlayerView v : core.getEngine().snapshot().getPlayers()) {
             if (v.isAlive()) {
@@ -148,7 +150,7 @@ class ServerCoreDedupTest {
     @DisplayName("回归：伪造 seq=Integer.MAX_VALUE 之后，该玩家的正常猜测仍会执行（旧实现会永久卡死）")
     void forgedHugeSeqDoesNotFreezePlayer() {
         FakeTransport t = new FakeTransport();
-        GameServerCore core = new GameServerCore(t, GameRules.standard(), 600_000, 600_000);
+        GameRoom core = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
         t.setListener(core);
         core.start();
         try {
@@ -205,7 +207,7 @@ class ServerCoreDedupTest {
     @DisplayName("同一 seq 的重复报文只执行一次（客户端重发时补 ACK，不重复走棋）")
     void duplicateSeqExecutedOnce() {
         FakeTransport t = new FakeTransport();
-        GameServerCore core = new GameServerCore(t, GameRules.standard(), 600_000, 600_000);
+        GameRoom core = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
         t.setListener(core);
         core.start();
         try {
@@ -239,7 +241,7 @@ class ServerCoreDedupTest {
     @DisplayName("非法数字/非本回合的猜测不会被记入去重记录（不会污染后续正常猜测）")
     void rejectedGuessDoesNotPoisonDedup() {
         FakeTransport t = new FakeTransport();
-        GameServerCore core = new GameServerCore(t, GameRules.standard(), 600_000, 600_000);
+        GameRoom core = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
         t.setListener(core);
         core.start();
         try {
@@ -282,4 +284,114 @@ class ServerCoreDedupTest {
             core.shutdown();
         }
     }
+
+    // ==================== 规则热切换 ====================
+
+    /** 取最后一个广播出去的 STATE */
+    private static GameMessage lastState(FakeTransport t) {
+        GameMessage found = null;
+        for (GameMessage m : t.sent) {
+            if (m.getCommand() == GameMessage.Command.STATE) {
+                found = m;
+            }
+        }
+        return found;
+    }
+
+    @Test
+    @DisplayName("大厅里可换规则：广播的有效范围立即更新，下一局按新范围开局")
+    void setRulesInLobby() {
+        FakeTransport t = new FakeTransport();
+        GameRoom room = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
+        t.setListener(room);
+        room.start();
+        try {
+            t.deliver(join("甲"), new FakeEndpoint("甲"));
+            t.deliver(join("乙"), new FakeEndpoint("乙"));
+
+            GameRules small = new GameRules(1, 10, 2, 8);
+            assertTrue(room.setRules(small), "大厅里应允许改规则");
+            assertEquals(small, room.getEngine().getRules());
+
+            GameMessage state = lastState(t);
+            assertNotNull(state);
+            assertEquals(1, state.getSnapshot().getLowHint(), "广播出去的有效范围应已更新");
+            assertEquals(10, state.getSnapshot().getHighHint());
+
+            assertTrue(room.startNewGame());
+            int guard = 0;
+            while (room.getEngine().getPhase() == GameSnapshot.Phase.PLAYING && guard++ < 20) {
+                GameSnapshot cur = room.getEngine().snapshot();
+                int mid = cur.getLowHint() + (cur.getHighHint() - cur.getLowHint()) / 2;
+                String p2 = cur.getCurrentPlayer();
+                t.deliver(guess(p2, mid, nextSeq()), new FakeEndpoint(p2));
+            }
+            GameSnapshot over = room.getEngine().snapshot();
+            assertEquals(GameSnapshot.Phase.OVER, over.getPhase());
+            assertNotNull(over.getBomb());
+            assertTrue(over.getBomb() >= 1 && over.getBomb() <= 10,
+                    "炸弹应落在新规则 1–10 内: " + over.getBomb());
+        } finally {
+            room.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("对局进行中拒绝改规则，原规则保持不变")
+    void setRulesRejectedWhilePlaying() {
+        FakeTransport t = new FakeTransport();
+        GameRules original = GameRules.standard();
+        GameRoom room = new GameRoom(t, original, 600_000, 600_000);
+        t.setListener(room);
+        room.start();
+        try {
+            t.deliver(join("甲"), new FakeEndpoint("甲"));
+            t.deliver(join("乙"), new FakeEndpoint("乙"));
+            assertTrue(room.startNewGame());
+            assertEquals(GameSnapshot.Phase.PLAYING, room.getEngine().getPhase());
+
+            assertFalse(room.setRules(new GameRules(1, 10, 2, 8)), "对局中不允许改规则");
+            assertEquals(original, room.getEngine().getRules(), "被拒绝后规则应保持不变");
+        } finally {
+            room.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("拒绝原因里的数字范围取自当前规则，而不是写死 1–1000")
+    void rejectTextFollowsRules() {
+        GameRules small = new GameRules(1, 10, 2, 16);
+        assertEquals("数字必须在 1–10 之间",
+                Texts.guessError(GameEngine.GuessError.OUT_OF_RANGE, null, small));
+        assertEquals("数字必须在 1–1000 之间",
+                Texts.guessError(GameEngine.GuessError.OUT_OF_RANGE, null, GameRules.standard()));
+    }
+
+    @Test
+    @DisplayName("昵称首尾空格被规整：加入后能用同一个名字正常猜测（引擎与房间的键一致）")
+    void paddedNameIsNormalized() {
+        FakeTransport t = new FakeTransport();
+        GameRoom room = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
+        t.setListener(room);
+        room.start();
+        try {
+            t.deliver(join("  甲  "), new FakeEndpoint("p1"));
+            t.deliver(join("乙"), new FakeEndpoint("p2"));
+            assertNotNull(room.getEngine().snapshot().findPlayer("甲"),
+                    "名单里应是规整后的名字");
+            assertTrue(room.startNewGame());
+            String cur = room.getEngine().getCurrentPlayer();
+            assertEquals("甲", cur, "规整后的名字应当一致");
+
+            int seq = nextSeq();
+            t.deliver(guess("  甲  ", room.getEngine().snapshot().getLowHint(), seq), new FakeEndpoint("p1"));
+            GameMessage ack = lastAck(t, seq);
+            assertNotNull(ack);
+            assertTrue(ack.isAckOk(), "带空格的昵称也应能正常猜测，而不是 NOT_IN_GAME");
+            assertEquals(1, room.getEngine().getGuessCount("甲"));
+        } finally {
+            room.shutdown();
+        }
+    }
+
 }

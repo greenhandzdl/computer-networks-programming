@@ -33,28 +33,30 @@ exp5UDP数字炸弹多人游戏/
 │   ├── GameEngineTest.java        #   核心引擎逻辑（13 项）
 │   ├── GameRulesTest.java         #   可调规则与拒绝逻辑（12 项）
 │   ├── MessageTest.java           #   报文序列化与畸形输入（8 项）
-│   └── ServerCoreDedupTest.java   #   房间逻辑去重与幂等（3 项，含 DoS 回归）
+│   └── GameRoomTest.java          #   房间逻辑：去重、幂等、规则热切换（6 项）
 └── t1/
     ├── configure.java             # ★ 全局开关：PROTOCOL（UDP/TCP）与 RULES（游戏规则）
-    ├── BombGameServer.java        # 服务器外壳：GameServerCore + configure 选出的传输层
+    ├── BombGameServer.java        # 服务器外壳：GameRoom + configure 选出的传输层
     ├── BombGameServerGUI.java     # 服务器控制台（图形界面，.form 绑定）
     ├── BombGameServerGUI.form     #   IDEA GUI 设计器表单（bind-to-class）
     ├── BombGameClient.java        # 客户端（图形界面，.form 绑定）
     ├── BombGameClient.form        #   IDEA GUI 设计器表单（bind-to-class）
     ├── tests/
-    │   └── GameIntegrationTest.java # 端到端集成测试（UDP / TCP 各 7 场景 31 断言）
-    ├── util/                      # ★ 与传输无关层：协议 + 规则 + 房间逻辑
+    │   ├── GameIntegrationTest.java # 端到端集成测试（UDP / TCP 各 7 场景 31 断言）
+    │   └── GameChaosTest.java       # 弱网 / 恶意报文 / 高负载压测（48 断言）
+    ├── utils/                     # ★ 与传输无关层（package utils）
     │   ├── GameMessage.java       #   报文协议对象（Serializable + 命令枚举）
     │   ├── GameSnapshot.java      #   全局状态快照 DTO（含玩家视图、公开范围）
-    │   ├── GameEngine.java        #   纯游戏逻辑（无网络/UI，全方法 synchronized）
     │   ├── GameRules.java         #   可调规则：数字范围、最少人数、昵称长度
-    │   ├── GameServerCore.java    #   房间逻辑：加入/离开/开局/猜测/广播/掉线清理
+    │   ├── GameEngine.java        #   纯游戏逻辑：回合、淘汰、判定、统计（不碰网络/UI）
+    │   ├── GameRoom.java          #   房间逻辑：加入/离开/开局/猜测/广播/掉线清理
+    │   ├── Texts.java             #   面向用户的文案（范围数字取自当前规则）
     │   ├── ClientTransport.java   #   传输层接口（客户端侧）
     │   ├── ServerTransport.java   #   传输层接口（服务器侧）
     │   ├── Endpoint.java          #   对端抽象（UDP = 地址，TCP = 连接）
     │   ├── ServerEvents.java      #   日志与状态快照回调
     │   └── Translate.java         #   对象序列化（同实验四设计）
-    ├── util-udp/                  # UDP 传输实现（package utils.udp）
+    ├── utils-udp/                 # UDP 传输实现（package utils.udp）
     │   ├── UdpServerTransport.java #   单 DatagramSocket + 线程池
     │   └── UdpClientTransport.java #   ACK/重发/去重/心跳
     ├── utils-tcp/                 # TCP 传输实现（package utils.tcp）
@@ -77,12 +79,24 @@ exp5UDP数字炸弹多人游戏/
 ```
 BombGameClient / BombGameServerGUI      ← 界面层：只调逻辑层
         ↓
-BombGameServer / util.GameServerCore    ← 房间与对局逻辑：不碰 socket
+BombGameServer / utils.GameRoom         ← 房间与对局逻辑：不碰 socket
         ↓
-util.ClientTransport / ServerTransport  ← 传输接口：Endpoint 抽象“对端”
+utils.ClientTransport / ServerTransport ← 传输接口：Endpoint 抽象“对端”
         ↓
 utils.udp.* / utils.tcp.*               ← 具体实现：唯一被 configure 引用的地方
 ```
+
+三个传输相关目录与包名一一对应：
+
+| 目录 | 包名 | 内容 |
+|---|---|---|
+| `t1/utils/` | `utils` | 协议、规则、引擎、房间、传输接口（与传输无关） |
+| `t1/utils-udp/` | `utils.udp` | UDP 实现：ACK/重发/去重/心跳 |
+| `t1/utils-tcp/` | `utils.tcp` | TCP 实现：长连接 + 长度前缀分帧 |
+
+> 目录名用连字符而非 `utils/udp/` 子目录，是为了让三套东西**并列**、一眼看清；
+> 代价是目录名与包名不完全一致（Java 的包名不能带连字符，点号又必须变成子目录）。
+> 两者只能保一个，这里保“并列”这个可读性。
 
 ### 切换传输：改一行
 
@@ -104,21 +118,36 @@ public static Protocol PROTOCOL = Protocol.UDP;   // ← 改成 Protocol.TCP 即
 | 断线发现 | 心跳超时（45s） | 连接断开即刻（`Endpoint.isAlive()`） |
 | 服务器没开 | 静默等待，3s 看门狗提示超时 | 立即抛异常，界面马上提示 |
 
-### 改规则：改一处
+### 改规则：改一行，而且只有这一处来源
 
 ```java
-// t1/configure.java
-public static final GameRules RULES = GameRules.standard();   // 1–1000，至少 2 人
-// 例如改成 1–100、3 人开局：
-// public static final GameRules RULES = new GameRules(1, 100, 3, 16);
+// t1/configure.java —— 全系统唯一的规则来源
+public static GameRules RULES = GameRules.standard();   // 默认 1–1000，至少 2 人
+// 例：改成 1–100、3 人开局、昵称 ≤8
+// public static GameRules RULES = new GameRules(1, 100, 3, 8);
 ```
 
-`GameEngine` 只读 `GameRules`；开局提示、昵称长度、范围校验、炸弹生成都跟着走，
-不会再有散落各处的魔法数字。
+规则只被 `GameRules` 这个值对象描述，三处使用方全部从它取值，没有任何一处再写死数字：
 
-### 加/改房间玩法：只改 GameServerCore
+| 使用方 | 取值方式 |
+|---|---|
+| 房间与引擎（开局人数、炸弹范围、昵称长度、有效范围） | 构造 `GameRoom` 时传入的 `GameRules` |
+| 客户端本地校验与横幅文案 | `configure.RULES` |
+| 面向用户的提示语（“数字必须在 1–100 之间”） | `utils.Texts` 按**当前规则**生成 |
 
-加入房间、中途离开、超时踢人、开始新局、猜测校验、状态广播全在 `util.GameServerCore`，
+（早先客户端把 1–1000 写死在 `doGuess` 里，拒绝提示也写死，改规则后会出现“服务端允许、
+客户端却先拦下”的矛盾；现已统一，并有单元测试守着“只有一个来源”这条性质。）
+
+**运行期换规则**：`GameRoom.setRules(new GameRules(...))`——
+
+| 时机 | 结果 |
+|---|---|
+| 大厅 / 上一局结束后 | 立即生效，并广播新的有效范围；下一次开局按新范围生成炸弹 |
+| 对局进行中 | 返回 false 并记日志“等本局结束后再改”（已收窄的范围不能和新区间打架） |
+
+### 加/改房间玩法：只改 GameRoom
+
+加入房间、中途离开、超时踢人、开始新局、猜测校验、状态广播全在 `utils.GameRoom`，
 它通过 `Endpoint` 与传输层打交道。想加“旁观者”“准备状态”“房主踢人”，改这一个类即可，
 两种传输自动都具备——这就是把传输路径从玩法里剥掉的意义。
 
@@ -182,7 +211,7 @@ Java 侧只保留 `decorate()`（动态主题：标题、状态胶囊、字体�
 ![客户端-对局中我的回合](screenshots/client_3_对局中我的回合.png)
 ![服务器-对局进行中](screenshots/server_1_对局进行中.png)
 
-## 协议命令一览（util.GameMessage）
+## 协议命令一览（utils.GameMessage）
 
 | 命令 | 方向 | 说明 |
 |------|------|------|
@@ -270,7 +299,7 @@ java -cp ../outs/manual BombGameServer       # 命令行版服务器
 
 ### 测试
 ```bash
-python3 run.py --test                        # JUnit：36 项（引擎 13 + 规则 12 + 报文 8 + 去重 3）
+python3 run.py --test                        # JUnit：40 项（引擎 13 + 规则 12 + 报文 8 + 房间 7）
 python3 run.py 20                            # 集成测试：7 场景 × UDP/TCP 两种传输（62 项断言）
 python3 run.py 21                            # 混沌测试：弱网 / 恶意报文 / 高负载 + EDT 响应度
 ```
@@ -297,7 +326,7 @@ GameIntegrationTest（真实端到端，UDP 与 TCP 各跑一遍，各 31 项断
 
 GameRulesTest（JUnit 5，12 项全部通过）：
 - 默认规则 1–1000 / 至少 2 人 / 昵称 ≤16；非法规则参数（min≥max、人数<1、昵称长度<1）构造即拒
-- GameEngine 的默认常量与 GameRules.standard() 一致（改规则不会漏改某处魔法数字）
+- 全系统只有一个规则来源：GameEngine 不再自带范围常量，客户端校验与界面文案都读 configure.RULES
 - 自定义范围 1–100：炸弹确实落在该区间（二分逼到命中后由结束快照公开）
 - 自定义最少人数 3：2 人拒绝开局、3 人成功；自定义昵称上限 5：6 字符拒绝、5 字符通过
 - 四类拒绝（超固定范围 / 超当前有效范围 / 非本回合 / 不在游戏中）的优先级，且一律不计入猜测次数
@@ -308,12 +337,16 @@ MessageTest（JUnit 5，8 项全部通过）：
 - 空字节、截断字节、随机字节只抛受检异常（不以 Error 逃逸，服务器侧有兜底 catch）
 - 超大报文（9 KB 正文）可序列化：TCP 可承载，UDP 在传输层按 8192 上限丢弃
 
-ServerCoreDedupTest（JUnit 5，3 项全部通过；用假传输层直测房间逻辑，不走网络）：
+GameRoomTest（JUnit 5，7 项全部通过；用假传输层直测房间逻辑，不走网络）：
 - **回归**：伪造 seq=Integer.MAX_VALUE 之后，该玩家的正常猜测仍会真正执行
 - 同一 seq 的重复报文只执行一次（重发补 ACK，不重复走棋）
 - 被拒绝的猜测不写入去重记录，不会污染该玩家后续的正常猜测
+- 大厅里可换规则：广播的有效范围立即更新，下一局按新范围开局
+- 对局进行中拒绝改规则，原规则保持不变
+- 拒绝原因里的数字范围取自当前规则，而不是写死 1–1000
+- 昵称首尾空格被规整：加入后仍能用同一个名字正常猜测
 
-GameChaosTest（真实网络，48 项断言全部通过，约 65 秒）：
+GameChaosTest（真实网络，48 项断言全部通过，空闲机器约 65 秒）：
 - 场景 A 弱网（自实现 UDP 透明中转：15% 丢包 / 10% 重复 / 0–80ms 抖动）：8 人 × 15 次猜测全部完成、
   0 次 ACK 超时、服务器侧 guessCount 每人恰好 15 次（重发没有重复执行）
 - 场景 B 恶意发包（绕过客户端直接发字节）：未知命令、空/随机/半截报文、TCP 半截帧重组、
@@ -321,6 +354,9 @@ GameChaosTest（真实网络，48 项断言全部通过，约 65 秒）：
   10 条完全相同的 GUESS 只执行一次、对局中 JOIN_FAIL；每项之后都再用一条合法猜测证明服务器没被打死
 - 场景 C 高负载 + 界面响应度：40 客户端并发狂发 20 秒（约 850 条/秒收发），GUESS_ACK 平均 <1ms；
   同时向 EDT 灌入 20000 条界面更新，EDT 最大 tick 间隔 64–100ms（判定线 500ms），结束后界面仍可正常刷新
+
+> 弱网场景对机器负载敏感：CPU 被别的程序占满时（8 核 load≈9），每次猜测都可能撞上 1.2s 的 ACK 超时，
+> 实测 150 秒窗口都跑不完 120 次。因此等待窗口放宽到 150 秒；跑之前请让机器空闲。
 
 ### 测试中发现并修复的问题
 
@@ -333,6 +369,8 @@ GameChaosTest（真实网络，48 项断言全部通过，约 65 秒）：
 此后每 1.2s 空转一次直到关闭连接 | 先登记重发任务再发包；任务发现已确认时自行摘除 |
 | EDT 队列被快照灌满 | 每条 STATE 都 `invokeLater` 一次全量重绘，多人连点时事件队列无限增长，界面明显卡顿 |
 客户端与服务器界面均改为“只保留最新快照 + 队列里最多一个渲染任务”，队列长度恒定 |
+| **规则写在两处** | 客户端 `doGuess` 与拒绝提示都写死 1–1000：把规则改成 1–5000 时合法数字被本地拦掉，改成 1–100 时又放过越界值只等服务器驳回 | 删掉 `GameEngine.MIN_NUMBER` 等别名，客户端读 `configure.RULES`、提示语由 `Texts` 按当前规则生成，并加“只有一个来源”的单元测试 |
+| **昵称空格导致身份割裂** | `engine.join` 内部 trim，而 `endpoints` / `lastSeen` / `guess` 用原始串：`" 甲 "` 能加入，却永远返回 NOT_IN_GAME，心跳也刷不上，45 秒后被当成掉线 | 入口统一 `normalizeName()`，引擎与房间用同一个键 |
 | 协议字段只写不读 | 服务器处处 `setReceiver(...)`，但没有任何地方读取该字段 | 补 `getReceiver()`，并在报文测试中覆盖 |
 ```
 
@@ -364,7 +402,7 @@ GameChaosTest（真实网络，48 项断言全部通过，约 65 秒）：
 | 评分项 | 本实现 |
 |--------|--------|
 | UDP 通信模块（15） | DatagramSocket 无连接收发、Serializable 报文协议、ACK/重发/去重/心跳，保留报文边界 |
-| 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；36 项 JUnit + 31×2 项集成断言 + 48 项混沌/压测断言 |
+| 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；40 项 JUnit + 31×2 项集成断言 + 48 项混沌/压测断言 |
 | 功能完成结果正确（15） | run.py 一键运行；集成测试验证端到端正确性；界面截图佐证 |
 | 图形界面（25） | IDEA 设计器 .form 绑定（单一布局源，预览即最终效果）；深夜街机主题、渐变标题栏、玩家卡片、范围显示器、彩色日志 |
-| 代码规范性（15） | util/ui/tests 分包、中文 Javadoc、线程模型文档、协议表、本文档 |
+| 代码规范性（15） | utils / utils-udp / utils-tcp / ui / tests 分包（包名与目录对应）、中文 Javadoc、线程模型文档、协议表、本文档 |

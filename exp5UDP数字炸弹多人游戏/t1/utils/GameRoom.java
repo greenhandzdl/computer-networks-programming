@@ -1,4 +1,4 @@
-package util;
+package utils;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -17,19 +17,19 @@ import java.util.concurrent.TimeUnit;
 /**
  * 服务器核心：**与传输无关**的房间与对局逻辑。
  *
- * 这里只认 util.ServerTransport / util.Endpoint 两个抽象，完全不碰 socket：
+ * 这里只认 utils.ServerTransport / utils.Endpoint 两个抽象，完全不碰 socket：
  *   - 加入房间 / 中途离开 / 超时踢人 / 开始新局 / 猜测校验 / 状态广播
  *   - 心跳超时与掉线清理（UDP 靠心跳，TCP 还能靠 Endpoint.isAlive() 立即发现断连）
- * 想改规则改 util.GameRules 或 configure.RULES；想换传输改 configure.PROTOCOL，
+ * 想改规则改 utils.GameRules 或 configure.RULES；想换传输改 configure.PROTOCOL，
  * 本类一行都不用动——这就是把逻辑与传输分开的意义。
  *
  * 线程安全：所有状态变更方法都是 synchronized，传输层线程可并发调用。
  */
-public class GameServerCore implements ServerTransport.Listener {
+public class GameRoom implements ServerTransport.Listener {
 
     private final ServerTransport transport;
     private final GameEngine engine;
-    private final GameRules rules;
+    private GameRules rules;   // 可在两局之间替换（setRules），见 configure.RULES
     private final long userTimeoutMs;
     private final long janitorIntervalMs;
 
@@ -51,7 +51,7 @@ public class GameServerCore implements ServerTransport.Listener {
     private volatile ServerEvents events;
     private ScheduledExecutorService janitor;
 
-    public GameServerCore(ServerTransport transport, GameRules rules,
+    public GameRoom(ServerTransport transport, GameRules rules,
                           long userTimeoutMs, long janitorIntervalMs) {
         this.transport = transport;
         this.rules = rules == null ? GameRules.standard() : rules;
@@ -62,6 +62,29 @@ public class GameServerCore implements ServerTransport.Listener {
 
     public GameRules getRules() {
         return rules;
+    }
+
+    /**
+     * 更换游戏规则（数字范围 / 最少人数 / 昵称长度）。
+     *
+     * 允许在两局之间改：对局进行中改会让已经收窄的有效范围与新区间打架，因此直接拒绝，
+     * 由调用方提示“请等本局结束后再改”。改完立刻广播新状态，
+     * 各客户端的范围显示器会马上反映新区间。
+     *
+     * @return 是否已生效（对局进行中返回 false）
+     */
+    public synchronized boolean setRules(GameRules newRules) {
+        if (newRules == null) {
+            return false;
+        }
+        if (!engine.setRules(newRules)) {
+            log("WARN", "改规则失败：本局正在进行中，请等本局结束后再改");
+            return false;
+        }
+        this.rules = newRules;
+        log("INFO", "游戏规则已更新：" + newRules);
+        afterStateChange();
+        return true;
     }
 
     public GameEngine getEngine() {
@@ -123,7 +146,10 @@ public class GameServerCore implements ServerTransport.Listener {
     @Override
     public void onPacket(GameMessage msg, Endpoint from) {
         try {
-            touch(msg.getSender());
+            // 所有处理入口都用规整后的昵称当键：引擎按 trim 后的名字建档，
+            // 房间的 endpoints / lastSeen / 去重表也必须用同一份键，否则 " 甲 " 这种带
+            // 首尾空格的昵称会“能加入、却永远猜不了、心跳也刷不上（45 秒后被当成掉线）”。
+            touch(normalizeName(msg.getSender()));
             switch (msg.getCommand()) {
                 case JOIN:          handleJoin(msg, from); break;
                 case LEAVE:         handleLeave(msg, from); break;
@@ -163,23 +189,22 @@ public class GameServerCore implements ServerTransport.Listener {
     }
 
     private synchronized void handleJoin(GameMessage msg, Endpoint from) {
-        String name = msg.getSender();
+        String name = normalizeName(msg.getSender());
         GameEngine.JoinResult r = engine.join(name);
-        if (r == GameEngine.JoinResult.INVALID_NAME) {
+        if (r != GameEngine.JoinResult.OK) {
             transport.send(new GameMessage(GameMessage.Command.JOIN_FAIL, "server",
-                    "昵称不能为空且不超过 " + rules.maxNameLength + " 个字符"), from);
-            return;
-        }
-        if (r == GameEngine.JoinResult.ALREADY_IN_GAME) {
-            transport.send(new GameMessage(GameMessage.Command.JOIN_FAIL, "server",
-                    "你已在本局游戏中，请等待本局结束再加入"), from);
+                    Texts.joinRejected(r, rules)), from);
             return;
         }
         endpoints.put(name, from);
         recentSeqs.remove(name);
         lastSeen.put(name, System.currentTimeMillis());
-        log("INFO", "玩家加入: " + name + "（当前 " + engine.getPlayerCount() + " 人在线）");
-        GameMessage ok = new GameMessage(GameMessage.Command.JOIN_OK, "server", "欢迎 " + name + " 加入数字炸弹！");
+        // 对局中加入：进名单但不参战，下一局才上场（客户端的猜测按钮据此保持禁用）
+        boolean waiting = engine.getPhase() == GameSnapshot.Phase.PLAYING;
+        log("INFO", "玩家加入: " + name + "（当前 " + engine.getPlayerCount() + " 人在线）"
+                + (waiting ? "，等下一局" : ""));
+        GameMessage ok = new GameMessage(GameMessage.Command.JOIN_OK, "server",
+                Texts.welcome(name, rules, waiting));
         ok.setReceiver(name);
         transport.send(ok, from);
         afterStateChange();
@@ -197,7 +222,7 @@ public class GameServerCore implements ServerTransport.Listener {
     }
 
     private synchronized void handleLeave(GameMessage msg, Endpoint from) {
-        String name = msg.getSender();
+        String name = normalizeName(msg.getSender());
         boolean removed = engine.leave(name);
         endpoints.remove(name);
         recentSeqs.remove(name);
@@ -211,7 +236,7 @@ public class GameServerCore implements ServerTransport.Listener {
     // ==================== 猜测 ====================
 
     private synchronized void handleGuess(GameMessage msg, Endpoint from) {
-        String name = msg.getSender();
+        String name = normalizeName(msg.getSender());
         int seq = msg.getSeq();
 
         // 重发/重复报文去重：见过同一个 seq 就只补发 ACK，不重复执行。
@@ -225,22 +250,22 @@ public class GameServerCore implements ServerTransport.Listener {
 
         GameEngine.GuessOutcome out = engine.guess(name, msg.getNumber());
         if (!out.isSuccess()) {
-            transport.send(ack(name, seq, false, errorText(out.getError(), engine.snapshot()), msg.getNumber()), from);
+            transport.send(ack(name, seq, false, Texts.guessError(out.getError(), engine.snapshot(), rules), msg.getNumber()), from);
             return;
         }
         rememberSeq(name, seq);
 
         // 1) 给猜测者 ACK（确认已处理）
-        transport.send(ack(name, seq, true, verdictText(out.getVerdict()), msg.getNumber()), from);
+        transport.send(ack(name, seq, true, Texts.verdict(out.getVerdict()), msg.getNumber()), from);
 
         // 2) 向所有客户端广播结果与最新状态（全局同步）
-        GameMessage result = new GameMessage(GameMessage.Command.RESULT, name, verdictText(out.getVerdict()));
+        GameMessage result = new GameMessage(GameMessage.Command.RESULT, name, Texts.verdict(out.getVerdict()));
         result.setReceiver("ALL");
         result.setNumber(msg.getNumber());
         result.setVerdict(out.getVerdict());
         broadcast(result);
 
-        log("INFO", name + " 猜 " + msg.getNumber() + " → " + verdictText(out.getVerdict())
+        log("INFO", name + " 猜 " + msg.getNumber() + " → " + Texts.verdict(out.getVerdict())
                 + "（累计 " + out.getGuessCount() + " 次）");
         if (out.getVerdict() == GameSnapshot.Verdict.BOMB) {
             log("WARN", "💥 " + name + " 命中炸弹，被淘汰！剩余 " + engine.getAliveCount() + " 人");
@@ -302,6 +327,10 @@ public class GameServerCore implements ServerTransport.Listener {
 
     // ==================== 心跳与掉线清理 ====================
 
+    private static String normalizeName(String raw) {
+        return raw == null ? "" : raw.trim();
+    }
+
     private void touch(String sender) {
         if (sender != null && endpoints.containsKey(sender)) {
             lastSeen.put(sender, System.currentTimeMillis());
@@ -355,25 +384,4 @@ public class GameServerCore implements ServerTransport.Listener {
         return new SimpleDateFormat("HH:mm:ss").format(new Date());
     }
 
-    public static String verdictText(GameSnapshot.Verdict v) {
-        switch (v) {
-            case TOO_HIGH: return "太大了";
-            case TOO_LOW:  return "太小了";
-            case BOMB:     return "💥 命中炸弹！";
-            default:       return "";
-        }
-    }
-
-    public static String errorText(GameEngine.GuessError e, GameSnapshot s) {
-        switch (e) {
-            case NOT_PLAYING:   return "当前没有进行中的对局";
-            case NOT_IN_GAME:   return "你不在本局游戏中或已被淘汰";
-            case OUT_OF_RANGE:  return "数字必须在 " + GameEngine.MIN_NUMBER + "–" + GameEngine.MAX_NUMBER + " 之间";
-            case NOT_YOUR_TURN: return "还没轮到你猜测";
-            case OUT_OF_CURRENT_RANGE:
-                return s == null ? "超出当前有效范围"
-                        : "超出当前有效范围（" + s.getLowHint() + "–" + s.getHighHint() + "）";
-            default:            return "猜测被拒绝";
-        }
-    }
 }

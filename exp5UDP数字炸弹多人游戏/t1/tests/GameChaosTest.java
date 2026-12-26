@@ -2,10 +2,10 @@ import ui.EventLogPane;
 import ui.PlayerListPanel;
 import ui.RangeDisplay;
 import ui.StatusPill;
-import util.ClientTransport;
-import util.GameMessage;
-import util.GameSnapshot;
-import util.Translate;
+import utils.ClientTransport;
+import utils.GameMessage;
+import utils.GameSnapshot;
+import utils.Translate;
 
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;

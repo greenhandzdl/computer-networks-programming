@@ -1,8 +1,8 @@
 package utils.tcp;
 
-import util.Endpoint;
-import util.GameMessage;
-import util.ServerTransport;
+import utils.Endpoint;
+import utils.GameMessage;
+import utils.ServerTransport;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -260,7 +260,7 @@ public class TcpServerTransport implements ServerTransport {
 
     // ==================== 工具 ====================
 
-    /** 序列化为字节数组（与 util.Translate 同做法，但每帧独立流头，避免跨帧污染） */
+    /** 序列化为字节数组（与 utils.Translate 同做法，但每帧独立流头，避免跨帧污染） */
     private static byte[] toBytes(Object obj) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (ObjectOutputStream oos = new ObjectOutputStream(bos)) {

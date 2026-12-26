@@ -1,4 +1,4 @@
-package util;
+package utils;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -20,13 +20,6 @@ import java.util.Random;
  * 线程安全：所有公开方法均 synchronized，可被服务器多线程处理器并发调用。
  */
 public class GameEngine {
-
-    /** 默认数字下界（真正的取值来自 GameRules，这里只是默认值别名） */
-    public static final int MIN_NUMBER = GameRules.DEFAULT_MIN;
-    /** 默认数字上界 */
-    public static final int MAX_NUMBER = GameRules.DEFAULT_MAX;
-    /** 默认昵称最大长度（界面与协议层面统一限制） */
-    public static final int MAX_NAME_LENGTH = GameRules.DEFAULT_MAX_NAME;
 
     /** 加入游戏的结果 */
     public enum JoinResult { OK, INVALID_NAME, ALREADY_IN_GAME }
@@ -96,7 +89,7 @@ public class GameEngine {
     private String winner;
     private final Random random;
     private final Integer forcedBomb; // 仅测试用：固定炸弹数字（null = 真随机）
-    private final GameRules rules;    // 可调规则：范围、最少人数、昵称长度
+    private GameRules rules;   // 可在大厅阶段替换（见 setRules），对局中不允许改    // 可调规则：范围、最少人数、昵称长度
 
     public GameEngine() {
         this(null, null, null);
@@ -115,6 +108,23 @@ public class GameEngine {
     }
 
     /** 本局使用的规则（界面/服务器提示文案可直接读取，避免各处硬编码范围） */
+    /**
+     * 更换规则，只允许在**没有进行中的对局**时调用。
+     * 对局中换规则会让已经收窄的有效范围与新的数字区间打架，因此明确拒绝，
+     * 由调用方（GameRoom）提示“请等本局结束后再改”。
+     *
+     * @return 是否已生效
+     */
+    public synchronized boolean setRules(GameRules newRules) {
+        if (newRules == null || phase == GameSnapshot.Phase.PLAYING) {
+            return false;
+        }
+        this.rules = newRules;
+        this.lowHint = newRules.minNumber;   // 大厅里显示的有效范围同步更新
+        this.highHint = newRules.maxNumber;
+        return true;
+    }
+
     public GameRules getRules() {
         return rules;
     }

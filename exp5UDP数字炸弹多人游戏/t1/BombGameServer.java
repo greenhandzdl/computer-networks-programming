@@ -1,15 +1,15 @@
-import util.GameServerCore;
-import util.ServerEvents;
-import util.ServerTransport;
+import utils.GameRoom;
+import utils.ServerEvents;
+import utils.ServerTransport;
 
 /**
  * 实验五：数字炸弹服务器。
  *
- * 本类只是“外壳”：把 util.GameServerCore（房间与对局逻辑）与
+ * 本类只是“外壳”：把 utils.GameRoom（房间与对局逻辑）与
  * configure 选出的传输层（UDP / TCP）拼起来。
- *   - 改规则 → util.GameRules / configure.RULES
+ *   - 改规则 → utils.GameRules / configure.RULES
  *   - 换传输 → configure.PROTOCOL
- *   - 改加入/离开/开局/猜测逻辑 → util.GameServerCore
+ *   - 改加入/离开/开局/猜测逻辑 → utils.GameRoom
  * 三者互不影响，本类基本不需要改。
  *
  * 运行：java BombGameServer [端口]   （默认 9900；端口 0 = 自动分配，供测试使用）
@@ -27,7 +27,7 @@ public class BombGameServer {
     /** 默认清理线程检查间隔（可经 -Dbomb.janitor.interval.ms 覆盖） */
     private static final long DEFAULT_JANITOR_INTERVAL_MS = Long.getLong("bomb.janitor.interval.ms", 10000L);
 
-    private final GameServerCore core;
+    private final GameRoom core;
     private final ServerTransport transport;
 
     public BombGameServer(int port) {
@@ -37,7 +37,7 @@ public class BombGameServer {
     /** 可指定超时/清理间隔（便于测试用短超时快速验证掉线清理） */
     public BombGameServer(int port, long userTimeoutMs, long janitorIntervalMs) {
         this.transport = configure.newServerTransport(port);
-        this.core = new GameServerCore(transport, configure.RULES, userTimeoutMs, janitorIntervalMs);
+        this.core = new GameRoom(transport, configure.RULES, userTimeoutMs, janitorIntervalMs);
         transport.setListener(core);
     }
 
@@ -88,6 +88,15 @@ public class BombGameServer {
 
     public java.util.Collection<String> getPlayerNames() {
         return core.getPlayerNames();
+    }
+
+    /** 更换游戏规则：两局之间生效，对局进行中返回 false */
+    public boolean setRules(utils.GameRules rules) {
+        return core.setRules(rules);
+    }
+
+    public utils.GameRules getRules() {
+        return core.getRules();
     }
 
     /** 开始新一局（服务器界面按钮 / 测试调用）。成功返回 true。 */

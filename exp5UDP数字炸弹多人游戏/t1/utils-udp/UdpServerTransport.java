@@ -1,9 +1,9 @@
 package utils.udp;
 
-import util.Endpoint;
-import util.GameMessage;
-import util.ServerTransport;
-import util.Translate;
+import utils.Endpoint;
+import utils.GameMessage;
+import utils.ServerTransport;
+import utils.Translate;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -21,7 +21,7 @@ import java.util.concurrent.Executors;
 /**
  * UDP 服务器传输层：单个 DatagramSocket 收包，交给工作线程池处理。
  *
- * 只负责收发与对端管理，不含任何游戏规则（规则在 util.GameServerCore）。
+ * 只负责收发与对端管理，不含任何游戏规则（规则在 utils.GameRoom）。
  * UDP 无连接，因此 Endpoint 恒为“可用”，掉线只能靠上层的心跳超时判定。
  */
 public class UdpServerTransport implements ServerTransport {

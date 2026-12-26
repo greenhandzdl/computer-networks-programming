@@ -1,7 +1,7 @@
 package utils.tcp;
 
-import util.ClientTransport;
-import util.GameMessage;
+import utils.ClientTransport;
+import utils.GameMessage;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;

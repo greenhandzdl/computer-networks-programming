@@ -4,7 +4,7 @@ import ui.PlayerListPanel;
 import ui.RoundedButton;
 import ui.StatusPill;
 import ui.Theme;
-import util.GameSnapshot;
+import utils.GameSnapshot;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;

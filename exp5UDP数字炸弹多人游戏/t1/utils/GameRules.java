@@ -1,10 +1,10 @@
-package util;
+package utils;
 
 /**
  * 可调的游戏规则。
  *
  * 想改玩法（数字范围、最少人数、昵称长度上限）只改这里或 configure.RULES，
- * 不需要动 GameEngine / GameServerCore / 传输层任何代码。
+ * 不需要动 GameEngine / GameRoom / 传输层任何代码。
  */
 public final class GameRules {
 

@@ -1,10 +1,10 @@
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import util.GameEngine;
-import util.GameMessage;
-import util.GameRules;
-import util.GameSnapshot;
-import util.Translate;
+import utils.GameEngine;
+import utils.GameMessage;
+import utils.GameRules;
+import utils.GameSnapshot;
+import utils.Translate;
 
 import java.io.IOException;
 import java.util.Arrays;
