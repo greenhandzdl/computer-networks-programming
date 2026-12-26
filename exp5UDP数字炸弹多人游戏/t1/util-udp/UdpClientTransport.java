@@ -149,10 +149,12 @@ public class UdpClientTransport implements ClientTransport {
     public void sendGuess(int number, int seq) {
         pendingNumbers.put(seq, number);
         pendingAttempts.put(seq, 1);
-        doSendGuess(number, seq);
+        // 先登记重发任务、再发包：反过来的话，ACK 可能在 put 之前就到达，
+        // clearPending 取消不到这个任务，定时器会一直空转到 close()。
         ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
                 () -> retryIfLost(seq), ACK_TIMEOUT_MS, ACK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         pendingTimers.put(seq, future);
+        doSendGuess(number, seq);
     }
 
     private void doSendGuess(int number, int seq) {
@@ -168,7 +170,12 @@ public class UdpClientTransport implements ClientTransport {
         }
         Integer attempts = pendingAttempts.get(seq);
         if (attempts == null) {
-            return; // 已确认或已放弃
+            // 已确认或已放弃：顺手摘掉自己的定时任务，避免空转
+            ScheduledFuture<?> f = pendingTimers.remove(seq);
+            if (f != null) {
+                f.cancel(false);
+            }
+            return;
         }
         if (attempts >= MAX_ATTEMPTS) {
             clearPending(seq);

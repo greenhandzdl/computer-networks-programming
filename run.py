@@ -53,7 +53,8 @@ TARGETS = [
     ("exp5", "BombGameServerGUI", "server-gui", "",               "实验五 数字炸弹服务器（图形界面，端口9900，需IDEA运行）"),
     ("exp5", "BombGameServer",    "server",     "",               "实验五 数字炸弹服务器（命令行版，端口9900）"),
     ("exp5", "BombGameClient",    "client-gui", "",               "实验五 数字炸弹客户端（图形界面，需IDEA运行）"),
-    ("exp5", "GameIntegrationTest", "test",     "",               "实验五 UDP 对局集成测试（自动）"),
+    ("exp5", "GameIntegrationTest", "test",     "",               "实验五 对局集成测试（UDP/TCP 各跑一遍）"),
+    ("exp5", "GameChaosTest",       "test",     "",               "实验五 弱网/恶意报文/高负载压测（约 1 分钟）"),
 ]
 
 BG_TYPES = {"server", "server-gui", "client-gui"}

@@ -30,7 +30,10 @@ exp5UDP数字炸弹多人游戏/
 ├── README.md                      # 本文档
 ├── screenshots/                   # 界面效果截图（离屏渲染生成）
 ├── test/                          # JUnit 5 单元测试（run.py --test 运行）
-│   └── GameEngineTest.java        #   核心逻辑 13 个测试
+│   ├── GameEngineTest.java        #   核心引擎逻辑（13 项）
+│   ├── GameRulesTest.java         #   可调规则与拒绝逻辑（12 项）
+│   ├── MessageTest.java           #   报文序列化与畸形输入（8 项）
+│   └── ServerCoreDedupTest.java   #   房间逻辑去重与幂等（3 项，含 DoS 回归）
 └── t1/
     ├── configure.java             # ★ 全局开关：PROTOCOL（UDP/TCP）与 RULES（游戏规则）
     ├── BombGameServer.java        # 服务器外壳：GameServerCore + configure 选出的传输层
@@ -247,7 +250,8 @@ python3 run.py            # 编译全部实验并进入菜单
 | 17 | BombGameServerGUI | 服务器控制台（图形界面，端口 9900，启动即自动开服）※ 需在 IDEA 中运行 |
 | 18 | BombGameServer | 服务器（命令行版，日志输出到终端，调试用） |
 | 19 | BombGameClient | 客户端（图形界面；多开几个窗口即多玩家）※ 需在 IDEA 中运行 |
-| 20 | GameIntegrationTest | UDP 端到端集成测试（自动） |
+| 20 | GameIntegrationTest | 端到端集成测试（UDP/TCP 各跑一遍，自动） |
+| 21 | GameChaosTest | 弱网 / 恶意报文 / 高负载 + Swing EDT 响应度（自动，约 1 分钟） |
 
 > GUI 目标（17 / 19）仍列在菜单里，但它们依赖 IDEA 的表单编译器；从 `run.py` 直接启动会给出提示。
 > 推荐做法：在 IDEA 中运行 `BombGameServerGUI`，再运行多个 `BombGameClient` 实例。
@@ -266,8 +270,9 @@ java -cp ../outs/manual BombGameServer       # 命令行版服务器
 
 ### 测试
 ```bash
-python3 run.py --test                        # JUnit：GameEngineTest 13 项 + 既有实验测试
-python3 run.py 20                            # 集成测试：7 场景 × UDP/TCP 两种传输
+python3 run.py --test                        # JUnit：36 项（引擎 13 + 规则 12 + 报文 8 + 去重 3）
+python3 run.py 20                            # 集成测试：7 场景 × UDP/TCP 两种传输（62 项断言）
+python3 run.py 21                            # 混沌测试：弱网 / 恶意报文 / 高负载 + EDT 响应度
 ```
 
 ## 测试结果
@@ -289,6 +294,46 @@ GameIntegrationTest（真实端到端，UDP 与 TCP 各跑一遍，各 31 项断
 - 对局中主动退出 → 剩余玩家立即获胜并收到 GAME_OVER
 - 坏路径：端口被占用时 start() 抛 IllegalStateException；服务器未启动时客户端收发不崩
 - 服务器停止时主动广播 DISCONNECT，在线客户端不会卡在“已加入”
+
+GameRulesTest（JUnit 5，12 项全部通过）：
+- 默认规则 1–1000 / 至少 2 人 / 昵称 ≤16；非法规则参数（min≥max、人数<1、昵称长度<1）构造即拒
+- GameEngine 的默认常量与 GameRules.standard() 一致（改规则不会漏改某处魔法数字）
+- 自定义范围 1–100：炸弹确实落在该区间（二分逼到命中后由结束快照公开）
+- 自定义最少人数 3：2 人拒绝开局、3 人成功；自定义昵称上限 5：6 字符拒绝、5 字符通过
+- 四类拒绝（超固定范围 / 超当前有效范围 / 非本回合 / 不在游戏中）的优先级，且一律不计入猜测次数
+
+MessageTest（JUnit 5，8 项全部通过）：
+- 13 个命令枚举 × 全部字段序列化往返无损；空报文字段缺省值；数值边界（MIN/MAX/0/负数）
+- 中文与 emoji 内容 UTF-8 保真；快照内玩家视图、统计、炸弹完整传递
+- 空字节、截断字节、随机字节只抛受检异常（不以 Error 逃逸，服务器侧有兜底 catch）
+- 超大报文（9 KB 正文）可序列化：TCP 可承载，UDP 在传输层按 8192 上限丢弃
+
+ServerCoreDedupTest（JUnit 5，3 项全部通过；用假传输层直测房间逻辑，不走网络）：
+- **回归**：伪造 seq=Integer.MAX_VALUE 之后，该玩家的正常猜测仍会真正执行
+- 同一 seq 的重复报文只执行一次（重发补 ACK，不重复走棋）
+- 被拒绝的猜测不写入去重记录，不会污染该玩家后续的正常猜测
+
+GameChaosTest（真实网络，48 项断言全部通过，约 65 秒）：
+- 场景 A 弱网（自实现 UDP 透明中转：15% 丢包 / 10% 重复 / 0–80ms 抖动）：8 人 × 15 次猜测全部完成、
+  0 次 ACK 超时、服务器侧 guessCount 每人恰好 15 次（重发没有重复执行）
+- 场景 B 恶意发包（绕过客户端直接发字节）：未知命令、空/随机/半截报文、TCP 半截帧重组、
+  空/纯空格/超长昵称、伪造 number（-1/0/1001/MIN/MAX）、伪造 seq（-7/0/MAX）、
+  10 条完全相同的 GUESS 只执行一次、对局中 JOIN_FAIL；每项之后都再用一条合法猜测证明服务器没被打死
+- 场景 C 高负载 + 界面响应度：40 客户端并发狂发 20 秒（约 850 条/秒收发），GUESS_ACK 平均 <1ms；
+  同时向 EDT 灌入 20000 条界面更新，EDT 最大 tick 间隔 64–100ms（判定线 500ms），结束后界面仍可正常刷新
+
+### 测试中发现并修复的问题
+
+| 问题 | 现象 | 修复 |
+|------|------|------|
+| 去重水位线被污染（DoS） | 旧实现用“最近序号水位线”判重：任何玩家发一条 `seq=Integer.MAX_VALUE` 的合法猜测，
+就把自己的水位线顶到最大，此后所有正常猜测都被判成“重复”只回 ACK 不执行，回合永久卡死 |
+改为每玩家有界集合（最近 128 个已执行 seq），只认“这个 seq 是否执行过”，不看大小关系；且仅执行成功才记录 |
+| ACK 早到导致定时器泄漏 | `sendGuess` 先发包、后登记重发任务：ACK 抢在登记前到达时该任务取消不掉，
+此后每 1.2s 空转一次直到关闭连接 | 先登记重发任务再发包；任务发现已确认时自行摘除 |
+| EDT 队列被快照灌满 | 每条 STATE 都 `invokeLater` 一次全量重绘，多人连点时事件队列无限增长，界面明显卡顿 |
+客户端与服务器界面均改为“只保留最新快照 + 队列里最多一个渲染任务”，队列长度恒定 |
+| 协议字段只写不读 | 服务器处处 `setReceiver(...)`，但没有任何地方读取该字段 | 补 `getReceiver()`，并在报文测试中覆盖 |
 ```
 
 ## 边实验边思考
@@ -319,7 +364,7 @@ GameIntegrationTest（真实端到端，UDP 与 TCP 各跑一遍，各 31 项断
 | 评分项 | 本实现 |
 |--------|--------|
 | UDP 通信模块（15） | DatagramSocket 无连接收发、Serializable 报文协议、ACK/重发/去重/心跳，保留报文边界 |
-| 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；13 项 JUnit + 31×2 项集成断言 |
+| 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；36 项 JUnit + 31×2 项集成断言 + 48 项混沌/压测断言 |
 | 功能完成结果正确（15） | run.py 一键运行；集成测试验证端到端正确性；界面截图佐证 |
 | 图形界面（25） | IDEA 设计器 .form 绑定（单一布局源，预览即最终效果）；深夜街机主题、渐变标题栏、玩家卡片、范围显示器、彩色日志 |
 | 代码规范性（15） | util/ui/tests 分包、中文 Javadoc、线程模型文档、协议表、本文档 |

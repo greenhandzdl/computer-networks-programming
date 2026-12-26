@@ -47,6 +47,13 @@ public class BombGameServerGUI implements BombGameServer.Listener {
     private StatusPill serverPill;
     private volatile BombGameServer server;
 
+    // 快照合并渲染：STATE 是高频全量广播，逐条排队会把 EDT 灌满。
+    // 只保留最新一份待渲染快照，队列里最多一个渲染任务。
+    private final java.util.concurrent.atomic.AtomicReference<GameSnapshot> pendingSnapshot
+            = new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean renderQueued
+            = new java.util.concurrent.atomic.AtomicBoolean(false);
+
     public BombGameServerGUI() {
         if (mainPanel == null) {
             mainPanel = new JPanel(new BorderLayout());
@@ -222,7 +229,19 @@ public class BombGameServerGUI implements BombGameServer.Listener {
 
     @Override
     public void onSnapshot(GameSnapshot snapshot) {
-        SwingUtilities.invokeLater(() -> refreshFromSnapshot(snapshot));
+        if (snapshot == null) {
+            return;
+        }
+        pendingSnapshot.set(snapshot);          // 旧快照无渲染价值，只留最新
+        if (renderQueued.compareAndSet(false, true)) {
+            SwingUtilities.invokeLater(() -> {
+                renderQueued.set(false);        // 先放开标志：期间到达的新快照会自行再排一次
+                GameSnapshot latest = pendingSnapshot.getAndSet(null);
+                if (latest != null) {
+                    refreshFromSnapshot(latest);
+                }
+            });
+        }
     }
 
     private void refreshFromSnapshot(GameSnapshot s) {

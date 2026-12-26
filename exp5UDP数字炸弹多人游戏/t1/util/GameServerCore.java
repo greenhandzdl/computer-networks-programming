@@ -4,8 +4,11 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -32,8 +35,14 @@ public class GameServerCore implements ServerTransport.Listener {
 
     /** 玩家名 → 对端（UDP 是地址，TCP 是连接） */
     private final Map<String, Endpoint> endpoints = new ConcurrentHashMap<>();
-    /** 每玩家最近处理的猜测序号（去重，重发场景用） */
-    private final Map<String, Integer> lastSeq = new ConcurrentHashMap<>();
+    /**
+     * 每玩家最近执行过的猜测序号（去重：客户端未收到 ACK 会重发同一个 seq）。
+     *
+     * 用**有界集合**而不是“最近序号水位线”：水位线会被一条伪造的超大 seq 永久污染，
+     * 使该玩家之后所有正常 seq 都被判成重复、只回 ACK 却不执行，回合就此卡死。
+     */
+    private static final int RECENT_SEQ_LIMIT = 128;   // 足够覆盖“一次猜测最长的重发窗口”，又不会让内存无界增长
+    private final Map<String, Set<Integer>> recentSeqs = new ConcurrentHashMap<>();
     /** 每玩家最近活跃时间（心跳） */
     private final Map<String, Long> lastSeen = new ConcurrentHashMap<>();
 
@@ -167,7 +176,7 @@ public class GameServerCore implements ServerTransport.Listener {
             return;
         }
         endpoints.put(name, from);
-        lastSeq.remove(name);
+        recentSeqs.remove(name);
         lastSeen.put(name, System.currentTimeMillis());
         log("INFO", "玩家加入: " + name + "（当前 " + engine.getPlayerCount() + " 人在线）");
         GameMessage ok = new GameMessage(GameMessage.Command.JOIN_OK, "server", "欢迎 " + name + " 加入数字炸弹！");
@@ -176,11 +185,22 @@ public class GameServerCore implements ServerTransport.Listener {
         afterStateChange();
     }
 
+    /** 记录已执行的序号，只保留最近 RECENT_SEQ_LIMIT 个（避免无限增长） */
+    private void rememberSeq(String name, int seq) {
+        Set<Integer> handled = recentSeqs.computeIfAbsent(name, k -> new LinkedHashSet<>());
+        handled.add(seq);
+        while (handled.size() > RECENT_SEQ_LIMIT) {
+            Iterator<Integer> it = handled.iterator();
+            it.next();
+            it.remove();
+        }
+    }
+
     private synchronized void handleLeave(GameMessage msg, Endpoint from) {
         String name = msg.getSender();
         boolean removed = engine.leave(name);
         endpoints.remove(name);
-        lastSeq.remove(name);
+        recentSeqs.remove(name);
         lastSeen.remove(name);
         if (removed) {
             log("INFO", "玩家退出: " + name);
@@ -194,9 +214,11 @@ public class GameServerCore implements ServerTransport.Listener {
         String name = msg.getSender();
         int seq = msg.getSeq();
 
-        // 重发/重复报文去重：seq 不大于最近已处理序号时只补发 ACK，不重复执行
-        Integer last = lastSeq.get(name);
-        if (last != null && seq <= last) {
+        // 重发/重复报文去重：见过同一个 seq 就只补发 ACK，不重复执行。
+        // 注意只看“是否执行过这一个 seq”，不看大小关系——序号大小完全由客户端决定，
+        // 用大小关系判重等于把服务端状态交给客户端（伪造一个大值即可冻结该玩家）。
+        Set<Integer> handled = recentSeqs.get(name);
+        if (handled != null && handled.contains(seq)) {
             transport.send(ack(name, seq, true, "重复请求，已确认", msg.getNumber()), from);
             return;
         }
@@ -206,7 +228,7 @@ public class GameServerCore implements ServerTransport.Listener {
             transport.send(ack(name, seq, false, errorText(out.getError(), engine.snapshot()), msg.getNumber()), from);
             return;
         }
-        lastSeq.put(name, seq);
+        rememberSeq(name, seq);
 
         // 1) 给猜测者 ACK（确认已处理）
         transport.send(ack(name, seq, true, verdictText(out.getVerdict()), msg.getNumber()), from);
@@ -309,7 +331,7 @@ public class GameServerCore implements ServerTransport.Listener {
             boolean playing = engine.getPhase() == GameSnapshot.Phase.PLAYING;
             engine.leave(name); // PLAYING 中视为放弃判负离场；LOBBY/OVER 中直接移出
             endpoints.remove(name);
-            lastSeq.remove(name);
+            recentSeqs.remove(name);
             lastSeen.remove(name);
             log("WARN", "玩家掉线: " + name + (playing ? "，判负离场" : ""));
         }

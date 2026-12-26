@@ -43,6 +43,7 @@ public class GameMessage implements Serializable {
     public Command getCommand() { return command; }
     public String getSender() { return sender; }
     public void setReceiver(String receiver) { this.receiver = receiver; }
+    public String getReceiver() { return receiver; }
     public String getContent() { return content; }
     public int getNumber() { return number; }
     public void setNumber(int number) { this.number = number; }

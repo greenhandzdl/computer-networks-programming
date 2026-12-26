@@ -77,6 +77,14 @@ public class BombGameClient {
     private int session;                      // 会话代号：关闭/新建连接时递增，用于丢弃迟到报文
     private Timer joinWatchdog;
 
+    // STATE 是全量快照广播（每次有效猜测都会推给所有人）。若逐条排队到 EDT，
+    // 多人连点就能把事件队列灌满、界面卡死；因此只保留最新一份待渲染快照，
+    // 队列里最多一个渲染任务——保证最终一致，且队列长度恒定。
+    private final java.util.concurrent.atomic.AtomicReference<GameSnapshot> pendingSnapshot
+            = new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean renderQueued
+            = new java.util.concurrent.atomic.AtomicBoolean(false);
+
     private static final String DEFAULT_BANNER = "输入昵称加入游戏 · 轮流猜 1–1000 的数字 · 命中炸弹者淘汰";
 
     public BombGameClient() {
@@ -315,6 +323,7 @@ public class BombGameClient {
         joining = false;
         myName = null;
         snapshot = null;
+        pendingSnapshot.set(null);   // 丢弃待渲染的旧快照，避免旧局画面回闪
         pendingGuessSeq = null;
         joinBtn.setEnabled(true);
         joinBtn.setText("加入游戏");
@@ -332,6 +341,25 @@ public class BombGameClient {
     // ==================== 网络回调（接收线程 → EDT） ====================
 
     private void onMessage(int sid, GameMessage msg) {
+        if (msg.getCommand() == GameMessage.Command.STATE && msg.getSnapshot() != null) {
+            // 合并渲染：旧快照没有渲染价值（新快照已包含全部状态），只保留最新一份。
+            pendingSnapshot.set(msg.getSnapshot());
+            if (renderQueued.compareAndSet(false, true)) {
+                SwingUtilities.invokeLater(() -> {
+                    renderQueued.set(false);            // 先放开标志，再取值：期间到达的新快照会自行再排一次
+                    if (sid != session) {
+                        pendingSnapshot.set(null);
+                        return;
+                    }
+                    GameSnapshot latest = pendingSnapshot.getAndSet(null);
+                    if (latest != null) {
+                        snapshot = latest;
+                        refreshFromSnapshot();
+                    }
+                });
+            }
+            return;
+        }
         SwingUtilities.invokeLater(() -> {
             if (sid != session) return;   // 上一个会话的迟到报文，直接丢弃
             handleOnEdt(msg);
