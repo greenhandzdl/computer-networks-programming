@@ -1,0 +1,192 @@
+package util;
+
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.SocketAddress;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.util.Arrays;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 数字炸弹客户端网络层：封装 DatagramSocket 的 UDP 收发、心跳保活，
+ * 以及“猜测报文”的应用层确认重发（ACK + 超时重发）。
+ *
+ * UDP 本身不可靠（可能丢包），因此关键操作（猜数字）采用应用层可靠化：
+ * - 每个 GUESS 带客户端生成的递增 seq；
+ * - 服务器处理成功后回 GUESS_ACK（携带同一 seq），并按 seq 去重防止重复执行；
+ * - 客户端未收到 ACK 前按固定间隔重发，最多 MAX_ATTEMPTS 次，仍失败则合成一条
+ *   失败的 GUESS_ACK 交给上层，保证界面状态机不会被卡死。
+ *
+ * 线程模型：独立接收线程 receiveLoop 收包并回调 Handler；独立调度线程负责心跳与重发。
+ * Handler 回调发生在接收线程上，界面层需自行切换到 EDT。
+ */
+public class UdpGameClient implements AutoCloseable {
+
+    /** 入站消息回调（在接收线程调用） */
+    public interface Handler {
+        void onMessage(GameMessage msg);
+    }
+
+    private static final int MAX_PACKET_SIZE = 8192;
+    private static final long ACK_TIMEOUT_MS = 1200;
+    private static final int MAX_ATTEMPTS = 6;
+    public static final long DEFAULT_HEARTBEAT_MS = 15000;
+
+    private final SocketAddress serverAddress;
+    private final DatagramSocket socket;
+    private final ScheduledExecutorService scheduler;
+    private final AtomicInteger seqGenerator = new AtomicInteger(0);
+    private final ConcurrentMap<Integer, Integer> pendingAttempts = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Integer, Integer> pendingNumbers = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Integer, ScheduledFuture<?>> pendingTimers = new ConcurrentHashMap<>();
+    private final long heartbeatMs;
+    private volatile Handler handler;
+    private volatile String myName;
+    private volatile boolean closed;
+    private Thread receiveThread;
+
+    public UdpGameClient(String host, int port) throws SocketException, java.net.UnknownHostException {
+        this(host, port, DEFAULT_HEARTBEAT_MS);
+    }
+
+    public UdpGameClient(String host, int port, long heartbeatMs) throws SocketException, java.net.UnknownHostException {
+        InetAddress addr = InetAddress.getByName(host);
+        this.serverAddress = new java.net.InetSocketAddress(addr, port);
+        this.socket = new DatagramSocket();
+        this.socket.setSoTimeout(1000); // 让接收线程能周期性检查 closed 标志
+        this.heartbeatMs = heartbeatMs;
+        this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "bomb-client-scheduler");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    public void setHandler(Handler h) { this.handler = h; }
+    public void setMyName(String name) { this.myName = name; }
+    public int getLocalPort() { return socket.getLocalPort(); }
+
+    /** 启动接收线程与心跳调度 */
+    public void start() {
+        receiveThread = new Thread(this::receiveLoop, "bomb-client-receiver");
+        receiveThread.setDaemon(true);
+        receiveThread.start();
+        if (heartbeatMs > 0) {
+            scheduler.scheduleAtFixedRate(this::sendHeartbeat, heartbeatMs, heartbeatMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void receiveLoop() {
+        byte[] buf = new byte[MAX_PACKET_SIZE];
+        while (!closed) {
+            try {
+                DatagramPacket p = new DatagramPacket(buf, buf.length);
+                socket.receive(p);
+                Object obj = Translate.fromBytes(Arrays.copyOf(p.getData(), p.getLength()));
+                if (obj instanceof GameMessage) {
+                    GameMessage msg = (GameMessage) obj;
+                    if (msg.getCommand() == GameMessage.Command.GUESS_ACK) {
+                        clearPending(msg.getSeq());
+                    }
+                    Handler h = handler;
+                    if (h != null) h.onMessage(msg);
+                }
+            } catch (SocketTimeoutException e) {
+                // 周期性唤醒检查 closed，无数据时继续等待
+            } catch (IOException e) {
+                if (!closed) System.err.println("客户端接收异常: " + e.getMessage());
+                break;
+            } catch (Exception e) {
+                // 丢弃无法解析的报文（UDP 无连接，可能收到杂散数据报）
+            }
+        }
+    }
+
+    /** 生成一个全局递增的猜测序号 */
+    public int nextSeq() { return seqGenerator.incrementAndGet(); }
+
+    /** 发送普通报文（JOIN / LEAVE / STATE_REQUEST 等） */
+    public void send(GameMessage msg) {
+        try {
+            byte[] data = Translate.toBytes(msg);
+            if (data.length > MAX_PACKET_SIZE) {
+                System.err.println("报文过大（" + data.length + " 字节），已丢弃");
+                return;
+            }
+            socket.send(new DatagramPacket(data, data.length, serverAddress));
+        } catch (IOException e) {
+            if (!closed) System.err.println("发送失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 发送猜测并启动确认重发：注册 seq -> 重发任务，未收到 ACK 前按超时重发。
+     */
+    public void sendGuess(int number, int seq) {
+        pendingNumbers.put(seq, number);
+        pendingAttempts.put(seq, 1);
+        doSendGuess(number, seq);
+        ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
+                () -> retryIfLost(seq), ACK_TIMEOUT_MS, ACK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        pendingTimers.put(seq, future);
+    }
+
+    private void doSendGuess(int number, int seq) {
+        GameMessage msg = new GameMessage(GameMessage.Command.GUESS, myName, "guess " + number);
+        msg.setNumber(number);
+        msg.setSeq(seq);
+        send(msg);
+    }
+
+    private void retryIfLost(int seq) {
+        if (closed) return;
+        Integer attempts = pendingAttempts.get(seq);
+        if (attempts == null) return; // 已确认或已放弃
+        if (attempts >= MAX_ATTEMPTS) {
+            clearPending(seq);
+            Handler h = handler;
+            if (h != null) {
+                GameMessage timeout = new GameMessage(GameMessage.Command.GUESS_ACK, "server",
+                        "发送失败：服务器长时间未确认（请检查服务器是否仍在运行）");
+                timeout.setSeq(seq);
+                timeout.setAckOk(false);
+                h.onMessage(timeout);
+            }
+            return;
+        }
+        pendingAttempts.put(seq, attempts + 1);
+        Integer number = pendingNumbers.get(seq);
+        if (number != null) doSendGuess(number, seq);
+    }
+
+    private void clearPending(int seq) {
+        pendingAttempts.remove(seq);
+        pendingNumbers.remove(seq);
+        ScheduledFuture<?> f = pendingTimers.remove(seq);
+        if (f != null) f.cancel(false);
+    }
+
+    private void sendHeartbeat() {
+        if (closed || myName == null) return;
+        send(new GameMessage(GameMessage.Command.HEARTBEAT, myName, ""));
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        for (ScheduledFuture<?> f : pendingTimers.values()) f.cancel(false);
+        pendingTimers.clear();
+        scheduler.shutdownNow();
+        socket.close();
+        if (receiveThread != null) receiveThread.interrupt();
+    }
+}

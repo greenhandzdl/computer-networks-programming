@@ -1,5 +1,7 @@
 # ---- 编译输出 ----
 outs/
+# IDEA 默认输出目录（此前仅靠 *.class 间接覆盖，显式忽略更稳妥）
+out/
 *.class
 *.jar
 
@@ -37,3 +39,6 @@ __pycache__/
 
 # ---- 测试依赖（JUnit standalone jar，本地下载不入库）----
 libs/
+
+# ---- 测试/预览生成的截图（本地查看产物，不入库；如 exp5/screenshots/）----
+screenshots/
