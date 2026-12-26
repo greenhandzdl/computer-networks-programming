@@ -1,0 +1,357 @@
+package util;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 服务器核心：**与传输无关**的房间与对局逻辑。
+ *
+ * 这里只认 util.ServerTransport / util.Endpoint 两个抽象，完全不碰 socket：
+ *   - 加入房间 / 中途离开 / 超时踢人 / 开始新局 / 猜测校验 / 状态广播
+ *   - 心跳超时与掉线清理（UDP 靠心跳，TCP 还能靠 Endpoint.isAlive() 立即发现断连）
+ * 想改规则改 util.GameRules 或 configure.RULES；想换传输改 configure.PROTOCOL，
+ * 本类一行都不用动——这就是把逻辑与传输分开的意义。
+ *
+ * 线程安全：所有状态变更方法都是 synchronized，传输层线程可并发调用。
+ */
+public class GameServerCore implements ServerTransport.Listener {
+
+    private final ServerTransport transport;
+    private final GameEngine engine;
+    private final GameRules rules;
+    private final long userTimeoutMs;
+    private final long janitorIntervalMs;
+
+    /** 玩家名 → 对端（UDP 是地址，TCP 是连接） */
+    private final Map<String, Endpoint> endpoints = new ConcurrentHashMap<>();
+    /** 每玩家最近处理的猜测序号（去重，重发场景用） */
+    private final Map<String, Integer> lastSeq = new ConcurrentHashMap<>();
+    /** 每玩家最近活跃时间（心跳） */
+    private final Map<String, Long> lastSeen = new ConcurrentHashMap<>();
+
+    private volatile boolean running;
+    private volatile boolean gameOverSent;
+    private volatile ServerEvents events;
+    private ScheduledExecutorService janitor;
+
+    public GameServerCore(ServerTransport transport, GameRules rules,
+                          long userTimeoutMs, long janitorIntervalMs) {
+        this.transport = transport;
+        this.rules = rules == null ? GameRules.standard() : rules;
+        this.engine = new GameEngine(null, null, this.rules);
+        this.userTimeoutMs = userTimeoutMs;
+        this.janitorIntervalMs = janitorIntervalMs;
+    }
+
+    public GameRules getRules() {
+        return rules;
+    }
+
+    public GameEngine getEngine() {
+        return engine;
+    }
+
+    public Collection<String> getPlayerNames() {
+        return engine.getPlayerNames();
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    public void setEvents(ServerEvents events) {
+        this.events = events;
+    }
+
+    // ==================== 生命周期 ====================
+
+    /** 启动房间侧的后台任务（掉线清理）；传输层由外部负责启动 */
+    public void start() {
+        running = true;
+        janitor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "bomb-janitor");
+            t.setDaemon(true);
+            return t;
+        });
+        janitor.scheduleWithFixedDelay(this::janitorTick, janitorIntervalMs, janitorIntervalMs, TimeUnit.MILLISECONDS);
+        log("INFO", "房间已就绪（" + rules + "）");
+    }
+
+    /**
+     * 停止前通知在线客户端：UDP 下服务器消失时客户端无从感知，只能干等 ACK 超时，
+     * 因此由服务器主动广播 DISCONNECT。两种传输共用这一条逻辑。
+     */
+    public void announceShutdown() {
+        if (!running) {
+            return;
+        }
+        transport.broadcast(new GameMessage(GameMessage.Command.DISCONNECT, "server", "服务器已停止"));
+    }
+
+    /** 停止后台任务（幂等） */
+    public void shutdown() {
+        running = false;
+        if (janitor != null) {
+            janitor.shutdownNow();
+        }
+    }
+
+    // ==================== ServerTransport.Listener ====================
+
+    @Override
+    public void onLog(String level, String text) {
+        log(level, text);
+    }
+
+    @Override
+    public void onPacket(GameMessage msg, Endpoint from) {
+        try {
+            touch(msg.getSender());
+            switch (msg.getCommand()) {
+                case JOIN:          handleJoin(msg, from); break;
+                case LEAVE:         handleLeave(msg, from); break;
+                case GUESS:         handleGuess(msg, from); break;
+                case STATE_REQUEST: transport.send(stateMessage(), from); break;
+                case HEARTBEAT:     break; // touch 已刷新活跃时间
+                default:            break;
+            }
+        } catch (Exception e) {
+            log("ERROR", "处理报文失败: " + e.getMessage());
+        }
+    }
+
+    // ==================== 房间：加入 / 离开 / 开局 ====================
+
+    /** 开始新一局（界面按钮 / 测试调用）。成功返回 true。 */
+    public synchronized boolean startNewGame() {
+        if (!running) {
+            log("WARN", "开始失败：服务器未启动");
+            return false;
+        }
+        GameEngine.StartResult r = engine.startGame();
+        if (r == GameEngine.StartResult.NOT_ENOUGH_PLAYERS) {
+            log("WARN", "开始失败：至少需要 " + rules.minPlayers + " 名玩家（当前 "
+                    + engine.getPlayerCount() + " 人）");
+            return false;
+        }
+        if (r == GameEngine.StartResult.ALREADY_PLAYING) {
+            log("WARN", "开始失败：本局正在进行中");
+            return false;
+        }
+        gameOverSent = false;
+        log("INFO", "🎮 第 " + engine.getRoundNumber() + " 局开始！规则："
+                + rules.minNumber + "–" + rules.maxNumber + " 轮流猜，命中炸弹者淘汰，剩唯一赢家");
+        afterStateChange();
+        return true;
+    }
+
+    private synchronized void handleJoin(GameMessage msg, Endpoint from) {
+        String name = msg.getSender();
+        GameEngine.JoinResult r = engine.join(name);
+        if (r == GameEngine.JoinResult.INVALID_NAME) {
+            transport.send(new GameMessage(GameMessage.Command.JOIN_FAIL, "server",
+                    "昵称不能为空且不超过 " + rules.maxNameLength + " 个字符"), from);
+            return;
+        }
+        if (r == GameEngine.JoinResult.ALREADY_IN_GAME) {
+            transport.send(new GameMessage(GameMessage.Command.JOIN_FAIL, "server",
+                    "你已在本局游戏中，请等待本局结束再加入"), from);
+            return;
+        }
+        endpoints.put(name, from);
+        lastSeq.remove(name);
+        lastSeen.put(name, System.currentTimeMillis());
+        log("INFO", "玩家加入: " + name + "（当前 " + engine.getPlayerCount() + " 人在线）");
+        GameMessage ok = new GameMessage(GameMessage.Command.JOIN_OK, "server", "欢迎 " + name + " 加入数字炸弹！");
+        ok.setReceiver(name);
+        transport.send(ok, from);
+        afterStateChange();
+    }
+
+    private synchronized void handleLeave(GameMessage msg, Endpoint from) {
+        String name = msg.getSender();
+        boolean removed = engine.leave(name);
+        endpoints.remove(name);
+        lastSeq.remove(name);
+        lastSeen.remove(name);
+        if (removed) {
+            log("INFO", "玩家退出: " + name);
+        }
+        afterStateChange();
+    }
+
+    // ==================== 猜测 ====================
+
+    private synchronized void handleGuess(GameMessage msg, Endpoint from) {
+        String name = msg.getSender();
+        int seq = msg.getSeq();
+
+        // 重发/重复报文去重：seq 不大于最近已处理序号时只补发 ACK，不重复执行
+        Integer last = lastSeq.get(name);
+        if (last != null && seq <= last) {
+            transport.send(ack(name, seq, true, "重复请求，已确认", msg.getNumber()), from);
+            return;
+        }
+
+        GameEngine.GuessOutcome out = engine.guess(name, msg.getNumber());
+        if (!out.isSuccess()) {
+            transport.send(ack(name, seq, false, errorText(out.getError(), engine.snapshot()), msg.getNumber()), from);
+            return;
+        }
+        lastSeq.put(name, seq);
+
+        // 1) 给猜测者 ACK（确认已处理）
+        transport.send(ack(name, seq, true, verdictText(out.getVerdict()), msg.getNumber()), from);
+
+        // 2) 向所有客户端广播结果与最新状态（全局同步）
+        GameMessage result = new GameMessage(GameMessage.Command.RESULT, name, verdictText(out.getVerdict()));
+        result.setReceiver("ALL");
+        result.setNumber(msg.getNumber());
+        result.setVerdict(out.getVerdict());
+        broadcast(result);
+
+        log("INFO", name + " 猜 " + msg.getNumber() + " → " + verdictText(out.getVerdict())
+                + "（累计 " + out.getGuessCount() + " 次）");
+        if (out.getVerdict() == GameSnapshot.Verdict.BOMB) {
+            log("WARN", "💥 " + name + " 命中炸弹，被淘汰！剩余 " + engine.getAliveCount() + " 人");
+        }
+        afterStateChange();
+    }
+
+    // ==================== 状态广播 ====================
+
+    /** 状态变更后的统一收尾：对局结束时广播 GAME_OVER（含统计），再广播最新 STATE */
+    private void afterStateChange() {
+        if (engine.getPhase() == GameSnapshot.Phase.OVER && !gameOverSent) {
+            gameOverSent = true;
+            GameSnapshot s = engine.snapshot(); // OVER 阶段快照已公开炸弹
+            GameMessage over = new GameMessage(GameMessage.Command.GAME_OVER, "server",
+                    s.getWinner() == null ? "本局结束（无人获胜）" : "🏆 本局赢家: " + s.getWinner());
+            over.setReceiver("ALL");
+            over.setSnapshot(s);
+            broadcast(over);
+            log("INFO", "本局结束：赢家 " + (s.getWinner() == null ? "无" : s.getWinner())
+                    + "，炸弹是 " + s.getBomb());
+            for (GameSnapshot.PlayerView v : s.getPlayers()) {
+                String tag = v.getName().equals(s.getWinner()) ? " 🏆 赢家"
+                        : (v.isAlive() ? "" : "（淘汰）");
+                log("INFO", "  统计: " + v.getName() + " 猜测 " + v.getGuessCount() + " 次" + tag);
+            }
+        }
+        pushState();
+    }
+
+    private void pushState() {
+        GameMessage state = stateMessage();
+        state.setReceiver("ALL");
+        broadcast(state);
+        ServerEvents e = events;
+        if (e != null) {
+            e.onSnapshot(engine.snapshot());
+        }
+    }
+
+    private void broadcast(GameMessage msg) {
+        transport.broadcast(msg);
+    }
+
+    private GameMessage stateMessage() {
+        GameMessage state = new GameMessage(GameMessage.Command.STATE, "server", "状态同步");
+        state.setSnapshot(engine.snapshot());
+        return state;
+    }
+
+    private GameMessage ack(String toUser, int seq, boolean ok, String text, int number) {
+        GameMessage m = new GameMessage(GameMessage.Command.GUESS_ACK, "server", text);
+        m.setReceiver(toUser);
+        m.setSeq(seq);
+        m.setAckOk(ok);
+        m.setNumber(number);
+        return m;
+    }
+
+    // ==================== 心跳与掉线清理 ====================
+
+    private void touch(String sender) {
+        if (sender != null && endpoints.containsKey(sender)) {
+            lastSeen.put(sender, System.currentTimeMillis());
+        }
+    }
+
+    /**
+     * 清理线程：两种掉线都能识别。
+     *   1) 传输层报告对端已不可用（TCP 断开时 Endpoint.isAlive() 立即为 false）；
+     *   2) 心跳超时（UDP 无连接，只能靠这个）。
+     */
+    private synchronized void janitorTick() {
+        if (!running) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        List<String> gone = new ArrayList<>();
+        for (Map.Entry<String, Endpoint> e : endpoints.entrySet()) {
+            Endpoint ep = e.getValue();
+            boolean dead = ep != null && !ep.isAlive();
+            boolean silent = now - lastSeen.getOrDefault(e.getKey(), now) > userTimeoutMs;
+            if (dead || silent) {
+                gone.add(e.getKey());
+            }
+        }
+        for (String name : gone) {
+            boolean playing = engine.getPhase() == GameSnapshot.Phase.PLAYING;
+            engine.leave(name); // PLAYING 中视为放弃判负离场；LOBBY/OVER 中直接移出
+            endpoints.remove(name);
+            lastSeq.remove(name);
+            lastSeen.remove(name);
+            log("WARN", "玩家掉线: " + name + (playing ? "，判负离场" : ""));
+        }
+        if (!gone.isEmpty()) {
+            afterStateChange();
+        }
+    }
+
+    // ==================== 工具 ====================
+
+    private void log(String level, String text) {
+        ServerEvents e = events;
+        if (e != null) {
+            e.onLog(level, text);
+        } else {
+            System.out.println("[" + level + "] " + timeString() + " " + text);
+        }
+    }
+
+    private static String timeString() {
+        return new SimpleDateFormat("HH:mm:ss").format(new Date());
+    }
+
+    public static String verdictText(GameSnapshot.Verdict v) {
+        switch (v) {
+            case TOO_HIGH: return "太大了";
+            case TOO_LOW:  return "太小了";
+            case BOMB:     return "💥 命中炸弹！";
+            default:       return "";
+        }
+    }
+
+    public static String errorText(GameEngine.GuessError e, GameSnapshot s) {
+        switch (e) {
+            case NOT_PLAYING:   return "当前没有进行中的对局";
+            case NOT_IN_GAME:   return "你不在本局游戏中或已被淘汰";
+            case OUT_OF_RANGE:  return "数字必须在 " + GameEngine.MIN_NUMBER + "–" + GameEngine.MAX_NUMBER + " 之间";
+            case NOT_YOUR_TURN: return "还没轮到你猜测";
+            case OUT_OF_CURRENT_RANGE:
+                return s == null ? "超出当前有效范围"
+                        : "超出当前有效范围（" + s.getLowHint() + "–" + s.getHighHint() + "）";
+            default:            return "猜测被拒绝";
+        }
+    }
+}

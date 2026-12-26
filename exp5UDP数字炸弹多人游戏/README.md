@@ -30,21 +30,33 @@ exp5UDP数字炸弹多人游戏/
 ├── README.md                      # 本文档
 ├── screenshots/                   # 界面效果截图（离屏渲染生成）
 ├── test/                          # JUnit 5 单元测试（run.py --test 运行）
-│   └── GameEngineTest.java        #   核心逻辑 12 个测试
+│   └── GameEngineTest.java        #   核心逻辑 13 个测试
 └── t1/
-    ├── BombGameServer.java        # 服务器核心（无界面）：UDP 收发 + 多线程处理 + 对局控制
+    ├── configure.java             # ★ 全局开关：PROTOCOL（UDP/TCP）与 RULES（游戏规则）
+    ├── BombGameServer.java        # 服务器外壳：GameServerCore + configure 选出的传输层
     ├── BombGameServerGUI.java     # 服务器控制台（图形界面，.form 绑定）
     ├── BombGameServerGUI.form     #   IDEA GUI 设计器表单（bind-to-class）
     ├── BombGameClient.java        # 客户端（图形界面，.form 绑定）
     ├── BombGameClient.form        #   IDEA GUI 设计器表单（bind-to-class）
     ├── tests/
-    │   └── GameIntegrationTest.java # UDP 端到端集成测试（7 个场景 31 项断言）
-    ├── util/                      # 协议与逻辑包（同实验四 util 分包做法）
-    │   ├── GameMessage.java       #   UDP 报文协议对象（Serializable + 命令枚举）
+    │   └── GameIntegrationTest.java # 端到端集成测试（UDP / TCP 各 7 场景 31 断言）
+    ├── util/                      # ★ 与传输无关层：协议 + 规则 + 房间逻辑
+    │   ├── GameMessage.java       #   报文协议对象（Serializable + 命令枚举）
     │   ├── GameSnapshot.java      #   全局状态快照 DTO（含玩家视图、公开范围）
     │   ├── GameEngine.java        #   纯游戏逻辑（无网络/UI，全方法 synchronized）
-    │   ├── Translate.java         #   对象序列化（同实验四设计）
-    │   └── UdpGameClient.java     #   客户端网络层：收发 + 心跳 + 猜测确认重发
+    │   ├── GameRules.java         #   可调规则：数字范围、最少人数、昵称长度
+    │   ├── GameServerCore.java    #   房间逻辑：加入/离开/开局/猜测/广播/掉线清理
+    │   ├── ClientTransport.java   #   传输层接口（客户端侧）
+    │   ├── ServerTransport.java   #   传输层接口（服务器侧）
+    │   ├── Endpoint.java          #   对端抽象（UDP = 地址，TCP = 连接）
+    │   ├── ServerEvents.java      #   日志与状态快照回调
+    │   └── Translate.java         #   对象序列化（同实验四设计）
+    ├── util-udp/                  # UDP 传输实现（package utils.udp）
+    │   ├── UdpServerTransport.java #   单 DatagramSocket + 线程池
+    │   └── UdpClientTransport.java #   ACK/重发/去重/心跳
+    ├── utils-tcp/                 # TCP 传输实现（package utils.tcp）
+    │   ├── TcpServerTransport.java #   ServerSocket + 每连接读线程
+    │   └── TcpClientTransport.java #   长连接 + 长度前缀分帧
     └── ui/                        # 界面组件包（两个界面共用）
         ├── Theme.java             #   全局主题：配色/字体/绘制助手
         ├── GradientHeader.java    #   靛蓝→紫罗兰渐变标题栏
@@ -54,6 +66,58 @@ exp5UDP数字炸弹多人游戏/
         ├── EventLogPane.java      #   按类型着色的事件日志
         └── RangeDisplay.java      #   大号范围显示器（滑轨窗口/炸弹揭示）
 ```
+
+## 分层架构：换传输、改规则都不用动逻辑
+
+工程刻意分成三层，依赖单向（界面 → 逻辑 → 传输接口），**具体传输只被 `configure` 认识**：
+
+```
+BombGameClient / BombGameServerGUI      ← 界面层：只调逻辑层
+        ↓
+BombGameServer / util.GameServerCore    ← 房间与对局逻辑：不碰 socket
+        ↓
+util.ClientTransport / ServerTransport  ← 传输接口：Endpoint 抽象“对端”
+        ↓
+utils.udp.* / utils.tcp.*               ← 具体实现：唯一被 configure 引用的地方
+```
+
+### 切换传输：改一行
+
+```java
+// t1/configure.java
+public static Protocol PROTOCOL = Protocol.UDP;   // ← 改成 Protocol.TCP 即可
+```
+
+客户端与服务器同时生效（两者都从 `configure` 取实现），**逻辑层与界面层一行都不用改**。
+集成测试正是用这一点：同一份测试代码对 UDP、TCP 各跑一遍，各 31 项断言。
+
+两套实现只在“怎么送”上不同：
+
+| | UDP（`utils.udp`） | TCP（`utils.tcp`） |
+|---|---|---|
+| 承载 | 单 DatagramSocket + 工作线程池 | ServerSocket + 每连接一个读线程 |
+| 分帧 | 一个数据报 = 一条报文 | 4 字节大端长度前缀 |
+| 猜测可靠化 | seq + ACK + 超时重发（≤6 次）+ 服务器按 seq 去重 | 由 TCP 保证，无需重发 |
+| 断线发现 | 心跳超时（45s） | 连接断开即刻（`Endpoint.isAlive()`） |
+| 服务器没开 | 静默等待，3s 看门狗提示超时 | 立即抛异常，界面马上提示 |
+
+### 改规则：改一处
+
+```java
+// t1/configure.java
+public static final GameRules RULES = GameRules.standard();   // 1–1000，至少 2 人
+// 例如改成 1–100、3 人开局：
+// public static final GameRules RULES = new GameRules(1, 100, 3, 16);
+```
+
+`GameEngine` 只读 `GameRules`；开局提示、昵称长度、范围校验、炸弹生成都跟着走，
+不会再有散落各处的魔法数字。
+
+### 加/改房间玩法：只改 GameServerCore
+
+加入房间、中途离开、超时踢人、开始新局、猜测校验、状态广播全在 `util.GameServerCore`，
+它通过 `Endpoint` 与传输层打交道。想加“旁观者”“准备状态”“房主踢人”，改这一个类即可，
+两种传输自动都具备——这就是把传输路径从玩法里剥掉的意义。
 
 ## GUI 编写方式：IDEA GUI 设计器（Swing 插件，单一布局源）
 
@@ -203,7 +267,7 @@ java -cp ../outs/manual BombGameServer       # 命令行版服务器
 ### 测试
 ```bash
 python3 run.py --test                        # JUnit：GameEngineTest 13 项 + 既有实验测试
-python3 run.py 20                            # 集成测试：GameIntegrationTest 7 场景 31 断言
+python3 run.py 20                            # 集成测试：7 场景 × UDP/TCP 两种传输
 ```
 
 ## 测试结果
@@ -215,7 +279,7 @@ GameEngineTest（JUnit 5，13 项全部通过）：
 - 加入规则（空昵称、对局中同名、大堂重连）/ 开始规则（<2 人、重复开始）
 - 退出规则（大堂移出、对局判负、退出当前猜测者回合顺延）/ 多局重置 / 范围单调且含炸弹
 
-GameIntegrationTest（真实 UDP 端到端，31 项断言全部通过）：
+GameIntegrationTest（真实端到端，UDP 与 TCP 各跑一遍，各 31 项断言全部通过）：
 - 三人完整对局：加入→开局→按回合二分猜测→淘汰→决出赢家；最终统计正确；
   对局进行中所有广播快照均未泄露炸弹
 - 回合外猜测被拒（GUESS_ACK ackOk=false，原因“还没轮到你猜测”）
@@ -255,7 +319,7 @@ GameIntegrationTest（真实 UDP 端到端，31 项断言全部通过）：
 | 评分项 | 本实现 |
 |--------|--------|
 | UDP 通信模块（15） | DatagramSocket 无连接收发、Serializable 报文协议、ACK/重发/去重/心跳，保留报文边界 |
-| 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；13 项 JUnit + 31 项集成断言 |
+| 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；13 项 JUnit + 31×2 项集成断言 |
 | 功能完成结果正确（15） | run.py 一键运行；集成测试验证端到端正确性；界面截图佐证 |
 | 图形界面（25） | IDEA 设计器 .form 绑定（单一布局源，预览即最终效果）；深夜街机主题、渐变标题栏、玩家卡片、范围显示器、彩色日志 |
 | 代码规范性（15） | util/ui/tests 分包、中文 Javadoc、线程模型文档、协议表、本文档 |

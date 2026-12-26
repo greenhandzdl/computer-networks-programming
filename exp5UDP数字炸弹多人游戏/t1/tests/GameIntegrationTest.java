@@ -1,7 +1,7 @@
 import util.GameEngine;
 import util.GameMessage;
 import util.GameSnapshot;
-import util.UdpGameClient;
+import util.ClientTransport;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,9 +47,9 @@ public class GameIntegrationTest {
 
     // ==================== 测试客户端包装 ==================== 
 
-    private static class TestClient implements UdpGameClient.Handler {
+    private static class TestClient implements ClientTransport.Handler {
         final String name;
-        final UdpGameClient client;
+        final ClientTransport client;
         final BlockingQueue<GameMessage> queue = new LinkedBlockingQueue<>();
         final List<GameSnapshot> seenSnapshots = new CopyOnWriteArrayList<>();
         final AtomicReference<GameSnapshot> lastSnapshot = new AtomicReference<>();
@@ -57,7 +57,7 @@ public class GameIntegrationTest {
 
         TestClient(String host, int port, String name) throws Exception {
             this.name = name;
-            this.client = new UdpGameClient(host, port);
+            this.client = configure.newClientTransport(host, port);   // 由 configure.PROTOCOL 决定 UDP/TCP
             this.client.setMyName(name);
             this.client.setHandler(this);
             this.client.start();
@@ -384,8 +384,18 @@ public class GameIntegrationTest {
         System.out.println("场景 6：坏路径——端口被占用、服务器未启动");
 
         // 6.1 端口被占用：start() 必须抛 IllegalStateException，而不是静默失败或卡死
-        java.net.DatagramSocket busy = new java.net.DatagramSocket(0);
-        int busyPort = busy.getLocalPort();
+        //     占用方式与传输层有关：UDP 占 DatagramSocket，TCP 占 ServerSocket
+        java.io.Closeable busy;
+        int busyPort;
+        if (configure.PROTOCOL == configure.Protocol.TCP) {
+            java.net.ServerSocket ss = new java.net.ServerSocket(0);
+            busy = ss;
+            busyPort = ss.getLocalPort();
+        } else {
+            java.net.DatagramSocket ds = new java.net.DatagramSocket(0);
+            busy = ds;
+            busyPort = ds.getLocalPort();
+        }
         BombGameServer dup = new BombGameServer(busyPort);
         boolean threw = false;
         try {
@@ -393,31 +403,42 @@ public class GameIntegrationTest {
         } catch (IllegalStateException e) {
             threw = true;
         } finally {
-            busy.close();
+            try {
+                busy.close();
+            } catch (Exception ignore) {
+            }
         }
         check(threw, "端口被占用时 start() 抛 IllegalStateException");
         check(!dup.isRunning(), "绑定失败后服务器未进入运行态");
 
-        // 6.2 客户端连到没人监听的端口：UDP 不报错，发送与关闭都不能抛异常
+        // 6.2 连到没人监听的端口：UDP 静默等待，TCP 立即失败——两者都不能让进程崩溃
         int deadPort;
-        try (java.net.DatagramSocket probe = new java.net.DatagramSocket(0)) {
+        try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {
             deadPort = probe.getLocalPort();
-        }
-        UdpGameClient dead = null;
-        boolean ok = true;
+        }   // 关闭后该端口无人监听
+        ClientTransport dead = null;
+        boolean clean = true;
+        boolean fastFail = false;
         try {
-            dead = new UdpGameClient("127.0.0.1", deadPort);
+            dead = configure.newClientTransport("127.0.0.1", deadPort);
             dead.setMyName("孤岛");
             dead.start();
             dead.send(new GameMessage(GameMessage.Command.JOIN, "孤岛", ""));
             Thread.sleep(300);          // 没有任何回应，接收线程也不应崩溃
-            dead.close();
-            dead.close();               // 幂等：重复关闭不抛异常
         } catch (Exception e) {
-            ok = false;
-            System.out.println("    异常：" + e);
+            fastFail = true;            // TCP 预期在此快速失败
+        } finally {
+            try {
+                if (dead != null) {
+                    dead.close();
+                    dead.close();       // 幂等：重复关闭不抛异常
+                }
+            } catch (Exception e) {
+                clean = false;
+            }
         }
-        check(ok, "服务器未启动时客户端发送/关闭不抛异常");
+        check(clean, "服务器未启动时客户端可安全创建/关闭（" + configure.PROTOCOL
+                + (fastFail ? "，立即失败" : "，静默等待") + "）");
     }
 
     // ==================== 场景 7：服务器停止时通知客户端 ==================== 
@@ -449,15 +470,27 @@ public class GameIntegrationTest {
     // ==================== 入口 ==================== 
 
     public static void main(String[] args) throws Exception {
-        System.out.println("========== 数字炸弹 UDP 集成测试 ==========");
-        testFullGame();
-        testTurnAndDedup();
-        testHeartbeatTimeout();
-        testLeaveWins();
-        testBadPaths();
-        testServerStopNotifiesClients();
+        System.out.println("========== 数字炸弹 集成测试（UDP / TCP 各跑一遍） ==========");
+        int totalPassed = 0;
+        int totalFailed = 0;
+        for (configure.Protocol p : configure.Protocol.values()) {
+            configure.PROTOCOL = p;          // 切换传输层：逻辑与测试代码完全不变
+            passed = 0;
+            failed = 0;
+            System.out.println();
+            System.out.println("########## 传输层：" + p + " ##########");
+            testFullGame();
+            testTurnAndDedup();
+            testHeartbeatTimeout();
+            testLeaveWins();
+            testBadPaths();
+            testServerStopNotifiesClients();
+            System.out.println("  " + p + " 小结：通过 " + passed + "  失败 " + failed);
+            totalPassed += passed;
+            totalFailed += failed;
+        }
         System.out.println();
-        System.out.println("GameIntegrationTest: 通过 " + passed + "  失败 " + failed);
-        System.exit(failed == 0 ? 0 : 1);
+        System.out.println("GameIntegrationTest: 通过 " + totalPassed + "  失败 " + totalFailed);
+        System.exit(totalFailed == 0 ? 0 : 1);
     }
 }

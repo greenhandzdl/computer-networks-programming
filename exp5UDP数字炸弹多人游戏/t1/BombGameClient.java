@@ -8,7 +8,7 @@ import ui.Theme;
 import util.GameEngine;
 import util.GameMessage;
 import util.GameSnapshot;
-import util.UdpGameClient;
+import util.ClientTransport;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -68,7 +68,7 @@ public class BombGameClient {
     private StatusPill connPill;       // 标题栏右侧连接状态徽章
 
     // ==================== 网络与游戏状态 ====================
-    private UdpGameClient transport;
+    private ClientTransport transport;   // 具体实现由 configure.PROTOCOL 决定
     private volatile boolean joined;
     private volatile String myName;
     private volatile GameSnapshot snapshot;
@@ -194,17 +194,22 @@ public class BombGameClient {
         closeTransport();                       // 清理上一次连接残留（超时/异常后可能还有 socket）
         final int sid = ++session;
         try {
-            transport = new UdpGameClient(host, port);
+            transport = configure.newClientTransport(host, port);
+            transport.setMyName(name);
+            transport.setHandler(msg -> onMessage(sid, msg));
+            transport.start();                  // TCP 在这里真正建连，连不上会立即抛异常
         } catch (Exception ex) {
+            closeTransport();
             transport = null;
+            connPill.setText("连接失败");
+            connPill.setColor(Theme.RED);
+            logPane.error("连接 " + host + ":" + port + " 失败：" + ex.getMessage());
             JOptionPane.showMessageDialog(mainPanel,
-                    "无法创建网络客户端：" + ex.getMessage() + "\n请检查服务器地址是否正确。",
+                    "无法连接 " + configure.protocolName() + " 服务器 " + host + ":" + port + "\n\n"
+                            + ex.getMessage() + "\n\n请确认服务器已启动、地址与端口正确。",
                     "连接失败", JOptionPane.ERROR_MESSAGE);
             return;
         }
-        transport.setMyName(name);
-        transport.setHandler(msg -> onMessage(sid, msg));
-        transport.start();
         transport.send(new GameMessage(GameMessage.Command.JOIN, name, ""));
 
         joining = true;
@@ -214,7 +219,7 @@ public class BombGameClient {
         joinBtn.setText("加入中…");
         connPill.setText("连接中…");
         connPill.setColor(Theme.AMBER);
-        logPane.system("正在连接 " + host + ":" + port + " …");
+        logPane.system("正在通过 " + configure.protocolName() + " 连接 " + host + ":" + port + " …");
 
         joinWatchdog = new Timer(3000, e -> onJoinTimeout(sid, host, port));
         joinWatchdog.setRepeats(false);

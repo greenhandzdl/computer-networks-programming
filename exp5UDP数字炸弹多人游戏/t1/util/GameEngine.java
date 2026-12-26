@@ -21,10 +21,12 @@ import java.util.Random;
  */
 public class GameEngine {
 
-    public static final int MIN_NUMBER = 1;
-    public static final int MAX_NUMBER = 1000;
-    /** 昵称最大长度（界面与协议层面统一限制） */
-    public static final int MAX_NAME_LENGTH = 16;
+    /** 默认数字下界（真正的取值来自 GameRules，这里只是默认值别名） */
+    public static final int MIN_NUMBER = GameRules.DEFAULT_MIN;
+    /** 默认数字上界 */
+    public static final int MAX_NUMBER = GameRules.DEFAULT_MAX;
+    /** 默认昵称最大长度（界面与协议层面统一限制） */
+    public static final int MAX_NAME_LENGTH = GameRules.DEFAULT_MAX_NAME;
 
     /** 加入游戏的结果 */
     public enum JoinResult { OK, INVALID_NAME, ALREADY_IN_GAME }
@@ -87,21 +89,34 @@ public class GameEngine {
     private GameSnapshot.Phase phase = GameSnapshot.Phase.LOBBY;
     private int roundNumber;
     private Integer bomb;            // PLAYING 期间不对外暴露
-    private int lowHint = MIN_NUMBER;
-    private int highHint = MAX_NUMBER;
+    private int lowHint;
+    private int highHint;
     private String lastGuesser;
     private Integer lastNumber;
     private String winner;
     private final Random random;
     private final Integer forcedBomb; // 仅测试用：固定炸弹数字（null = 真随机）
+    private final GameRules rules;    // 可调规则：范围、最少人数、昵称长度
 
     public GameEngine() {
-        this(new Random(), null);
+        this(null, null, null);
     }
 
     public GameEngine(Random random, Integer forcedBomb) {
+        this(random, forcedBomb, null);
+    }
+
+    public GameEngine(Random random, Integer forcedBomb, GameRules rules) {
         this.random = random == null ? new Random() : random;
         this.forcedBomb = forcedBomb;
+        this.rules = rules == null ? GameRules.standard() : rules;
+        this.lowHint = this.rules.minNumber;
+        this.highHint = this.rules.maxNumber;
+    }
+
+    /** 本局使用的规则（界面/服务器提示文案可直接读取，避免各处硬编码范围） */
+    public GameRules getRules() {
+        return rules;
     }
 
     // ==================== 大厅阶段 ==================== 
@@ -113,7 +128,7 @@ public class GameEngine {
     public synchronized JoinResult join(String rawName) {
         if (rawName == null) return JoinResult.INVALID_NAME;
         String name = rawName.trim();
-        if (name.isEmpty() || name.length() > MAX_NAME_LENGTH) return JoinResult.INVALID_NAME;
+        if (name.isEmpty() || name.length() > rules.maxNameLength) return JoinResult.INVALID_NAME;
         PlayerRecord existing = players.get(name);
         if (existing != null && phase == GameSnapshot.Phase.PLAYING) {
             return JoinResult.ALREADY_IN_GAME;
@@ -156,12 +171,12 @@ public class GameEngine {
     /** 开始新一局：需要至少 2 名玩家；重置存活状态、猜测次数与公开范围，并掷出新的炸弹。 */
     public synchronized StartResult startGame() {
         if (phase == GameSnapshot.Phase.PLAYING) return StartResult.ALREADY_PLAYING;
-        if (players.size() < 2) return StartResult.NOT_ENOUGH_PLAYERS;
+        if (players.size() < rules.minPlayers) return StartResult.NOT_ENOUGH_PLAYERS;
 
         roundNumber++;
         phase = GameSnapshot.Phase.PLAYING;
         bomb = forcedBomb != null ? forcedBomb
-                : (MIN_NUMBER + random.nextInt(MAX_NUMBER - MIN_NUMBER + 1));
+                : (rules.minNumber + random.nextInt(rules.maxNumber - rules.minNumber + 1));
         aliveOrder.clear();
         for (PlayerRecord r : players.values()) {
             r.alive = true;
@@ -169,8 +184,8 @@ public class GameEngine {
             aliveOrder.add(r.name);
         }
         turnPointer = 0;
-        lowHint = MIN_NUMBER;
-        highHint = MAX_NUMBER;
+        lowHint = rules.minNumber;
+        highHint = rules.maxNumber;
         lastGuesser = null;
         lastNumber = null;
         winner = null;
@@ -194,7 +209,7 @@ public class GameEngine {
         if (r == null || !r.alive) {
             return GuessOutcome.fail(GuessError.NOT_IN_GAME);
         }
-        if (number < MIN_NUMBER || number > MAX_NUMBER) {
+        if (number < rules.minNumber || number > rules.maxNumber) {
             return GuessOutcome.fail(GuessError.OUT_OF_RANGE);
         }
         String current = aliveOrder.isEmpty() ? null : aliveOrder.get(turnPointer);
