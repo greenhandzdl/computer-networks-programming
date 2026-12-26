@@ -18,7 +18,7 @@ import java.awt.event.WindowEvent;
  *
  * ■ 界面编写方式（同实验二）：采用 IntelliJ IDEA GUI 设计器（Swing 插件）方式，
  *   同目录 BombGameServerGUI.form 通过 bind-to-class="BombGameServerGUI" 绑定到本类；
- *   javac / run.py 模式下由 buildUiIfAbsent() 以相同结构重建（详见 BombGameClient 类注释）。
+ *   .form 是唯一的布局定义（IDEA 预览即最终效果）；Java 侧只做主题与事件装配。
  *
  * ■ 职责：包装 BombGameServer（核心无网络界面），实现其 Listener 接口，
  *   把服务器日志与状态快照实时呈现在界面上；提供【开始新一局】【停止/启动服务器】控制。
@@ -48,7 +48,11 @@ public class BombGameServerGUI implements BombGameServer.Listener {
     private volatile BombGameServer server;
 
     public BombGameServerGUI() {
-        buildUiIfAbsent();
+        if (mainPanel == null) {
+            mainPanel = new JPanel(new BorderLayout());
+            mainPanel.add(new JLabel("此界面由 IntelliJ IDEA 的 GUI 设计器（BombGameServerGUI.form）生成，请在 IDEA 中运行。", SwingConstants.CENTER), BorderLayout.CENTER);
+            return;
+        }
         decorate();
         wire();
         logPane.system("服务器控制台就绪，正在自动启动服务器…");
@@ -57,93 +61,6 @@ public class BombGameServerGUI implements BombGameServer.Listener {
 
     public JPanel getRootPanel() {
         return mainPanel;
-    }
-
-    // ==================== 界面构建（javac 回退模式） ====================
-
-    private void buildUiIfAbsent() {
-        if (mainPanel != null) {
-            return;
-        }
-
-        headerBar = new GradientHeader();
-
-        playerListPanel = new PlayerListPanel();
-        roundLabel = new JLabel();
-        sidePanel = new JPanel(new GridBagLayout());
-        GridBagConstraints sg = new GridBagConstraints();
-        sg.gridx = 0;
-        sg.weightx = 1;
-        sg.gridy = 0;
-        sg.weighty = 1;
-        sg.fill = GridBagConstraints.BOTH;
-        sidePanel.add(playerListPanel, sg);
-        sg.gridy = 1;
-        sg.weighty = 0;
-        sg.fill = GridBagConstraints.HORIZONTAL;
-        sidePanel.add(roundLabel, sg);
-
-        logPane = new EventLogPane();
-        logScroll = new JScrollPane(logPane);
-        logScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        mainCol = new JPanel(new GridBagLayout());
-        GridBagConstraints mg = new GridBagConstraints();
-        mg.gridx = 0;
-        mg.gridy = 0;
-        mg.weightx = 1;
-        mg.weighty = 1;
-        mg.fill = GridBagConstraints.BOTH;
-        mg.insets = new Insets(10, 6, 10, 12);
-        mainCol.add(logScroll, mg);
-
-        bodyPanel = new JPanel(new GridBagLayout());
-        GridBagConstraints bg = new GridBagConstraints();
-        bg.gridx = 0;
-        bg.gridy = 0;
-        bg.weighty = 1;
-        bg.fill = GridBagConstraints.BOTH;
-        bodyPanel.add(sidePanel, bg);
-        bg.gridx = 1;
-        bg.weightx = 1;
-        bodyPanel.add(mainCol, bg);
-
-        portLabel = new JLabel("端口");
-        portField = new JTextField("9900");
-        startBtn = new RoundedButton("开始新一局", RoundedButton.Style.PRIMARY);
-        stopBtn = new RoundedButton("停止服务器", RoundedButton.Style.DANGER);
-        hintLabel = new JLabel();
-        controlPanel = new JPanel(new GridBagLayout());
-        GridBagConstraints cg = new GridBagConstraints();
-        cg.gridy = 0;
-        cg.insets = new Insets(0, 0, 0, 8);
-        cg.gridx = 0;
-        controlPanel.add(portLabel, cg);
-        cg.gridx = 1;
-        controlPanel.add(portField, cg);
-        cg.gridx = 2;
-        controlPanel.add(startBtn, cg);
-        cg.gridx = 3;
-        controlPanel.add(stopBtn, cg);
-        cg.gridx = 4;
-        cg.weightx = 1;
-        cg.fill = GridBagConstraints.HORIZONTAL;
-        controlPanel.add(hintLabel, cg);
-
-        mainPanel = new JPanel(new GridBagLayout());
-        GridBagConstraints rg = new GridBagConstraints();
-        rg.gridx = 0;
-        rg.weightx = 1;
-        rg.fill = GridBagConstraints.HORIZONTAL;
-        rg.gridy = 0;
-        mainPanel.add(headerBar, rg);
-        rg.gridy = 1;
-        rg.fill = GridBagConstraints.BOTH;
-        rg.weighty = 1;
-        mainPanel.add(bodyPanel, rg);
-        rg.gridy = 2;
-        rg.fill = GridBagConstraints.HORIZONTAL;
-        rg.weighty = 0;
-        mainPanel.add(controlPanel, rg);
     }
 
     // ==================== 主题装配 ====================

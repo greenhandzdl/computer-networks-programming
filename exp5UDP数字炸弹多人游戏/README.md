@@ -55,17 +55,21 @@ exp5UDP数字炸弹多人游戏/
         └── RangeDisplay.java      #   大号范围显示器（滑轨窗口/炸弹揭示）
 ```
 
-## GUI 编写方式：IDEA GUI 设计器（Swing 插件）+ 双模式（工程化）
+## GUI 编写方式：IDEA GUI 设计器（Swing 插件，单一布局源）
 
 沿用实验二的做法，两个界面均采用 **IntelliJ IDEA GUI 设计器**方式编写：
 `.form` 文件通过 `bind-to-class` 绑定到界面类，所有控件在表单中以 `binding` 字段声明
 （客户端 25 个绑定、服务器 15 个绑定，均与类字段一一对应，可用 IDEA 打开可视化编辑）。
 
-**双模式说明**：IDEA 编译时会把 `.form` 编译进类（构造前完成字段注入）；而 `javac`/`run.py`
-编译没有设计器注入，绑定字段为 `null`。为此界面类提供 `buildUiIfAbsent()`：字段为空时
-以与 `.form` 相同的结构用代码重建界面（GridBag 对应表单的 Grid 布局），随后两种模式统一
-执行 `decorate()`（应用 ui.Theme 主题）与 `wire()`（装配监听器）。
-因此 **IDEA 内运行与 run.py 运行界面一致**，且任一路径都不依赖 IDE。
+**单一布局源**：`.form` 是唯一的布局与静态配色定义——设计器里预览到的，就是运行时的样子。
+主题色（深蓝底、输入框底色、文字色）直接写在表单的 `<properties>` 中，由表单编译器注入；
+Java 侧只保留 `decorate()`（动态主题：标题、状态胶囊、字体与边框）与 `wire()`（事件监听），
+**不再用代码重写一套布局**，从而避免 form 与代码两套布局分叉、预览与最终界面不一致。
+
+> **运行方式**：GUI 依赖 IDEA 表单编译器（构造前把 `.form` 的控件注入绑定字段），
+> 因此请直接在 **IntelliJ IDEA 中运行** `BombGameServerGUI` / `BombGameClient`（与实验二一致）。
+> 用 `javac` / `run.py` 启动 GUI 不会崩溃，但会提示改在 IDEA 中运行；
+> 命令行版请用 `BombGameServer`，自动化验证请用 `run.py --test` 与 `run.py -n 20`。
 
 ## 界面设计（“深夜街机”主题）
 
@@ -136,12 +140,15 @@ python3 run.py            # 编译全部实验并进入菜单
 
 | 编号 | 程序 | 说明 |
 |------|------|------|
-| 17 | BombGameServerGUI | 服务器控制台（图形界面，端口 9900，启动即自动开服） |
+| 17 | BombGameServerGUI | 服务器控制台（图形界面，端口 9900，启动即自动开服）※ 需在 IDEA 中运行 |
 | 18 | BombGameServer | 服务器（命令行版，日志输出到终端，调试用） |
-| 19 | BombGameClient | 客户端（图形界面；多开几个窗口即多玩家） |
+| 19 | BombGameClient | 客户端（图形界面；多开几个窗口即多玩家）※ 需在 IDEA 中运行 |
 | 20 | GameIntegrationTest | UDP 端到端集成测试（自动） |
 
-**对局流程**：启动 17（服务器）→ 启动若干个 19（客户端，填昵称后点【加入游戏】）→
+> GUI 目标（17 / 19）仍列在菜单里，但它们依赖 IDEA 的表单编译器；从 `run.py` 直接启动会给出提示。
+> 推荐做法：在 IDEA 中运行 `BombGameServerGUI`，再运行多个 `BombGameClient` 实例。
+
+**对局流程**：启动服务器控制台 → 启动若干个客户端（填昵称后点【加入游戏】）→
 服务器点【开始新一局】→ 各客户端按回合提示输入数字点【猜！】→ 命中炸弹者淘汰 →
 剩最后一人时服务器宣布赢家并显示统计 → 可再点【开始新一局】战下一轮。
 
@@ -149,8 +156,8 @@ python3 run.py            # 编译全部实验并进入菜单
 ```bash
 cd t1
 javac -encoding UTF-8 -d ../outs/manual $(find . -name '*.java')
-java -cp ../outs/manual BombGameServerGUI    # 或 BombGameServer（命令行版）
-java -cp ../outs/manual BombGameClient       # 可开多个
+java -cp ../outs/manual BombGameServer       # 命令行版服务器
+# GUI（BombGameServerGUI / BombGameClient）依赖 IDEA 表单编译器，请在 IDEA 中运行
 ```
 
 ### 测试
@@ -207,5 +214,5 @@ GameIntegrationTest（真实 UDP 端到端，23 项断言全部通过）：
 | UDP 通信模块（15） | DatagramSocket 无连接收发、Serializable 报文协议、ACK/重发/去重/心跳，保留报文边界 |
 | 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；12 项 JUnit + 23 项集成断言 |
 | 功能完成结果正确（15） | run.py 一键运行；集成测试验证端到端正确性；界面截图佐证 |
-| 图形界面（25） | IDEA 设计器 .form 绑定 + 双模式；深夜街机主题、渐变标题栏、玩家卡片、范围显示器、彩色日志 |
+| 图形界面（25） | IDEA 设计器 .form 绑定（单一布局源，预览即最终效果）；深夜街机主题、渐变标题栏、玩家卡片、范围显示器、彩色日志 |
 | 代码规范性（15） | util/ui/tests 分包、中文 Javadoc、线程模型文档、协议表、本文档 |

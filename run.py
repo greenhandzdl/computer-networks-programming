@@ -50,9 +50,9 @@ TARGETS = [
     ("exp4", "ChatClient",      "client-it",  "",                "实验四 UDP聊天客户端（命令行交互）"),
     ("exp4", "ChatClientGUI",   "client-gui", "",                "实验四 UDP聊天客户端（图形界面）"),
     ("exp4", "ChatStressTest",  "test",       "localhost 9877 3", "实验四 多用户并发压测"),
-    ("exp5", "BombGameServerGUI", "server-gui", "",               "实验五 数字炸弹服务器（图形界面，端口9900）"),
+    ("exp5", "BombGameServerGUI", "server-gui", "",               "实验五 数字炸弹服务器（图形界面，端口9900，需IDEA运行）"),
     ("exp5", "BombGameServer",    "server",     "",               "实验五 数字炸弹服务器（命令行版，端口9900）"),
-    ("exp5", "BombGameClient",    "client-gui", "",               "实验五 数字炸弹客户端（图形界面）"),
+    ("exp5", "BombGameClient",    "client-gui", "",               "实验五 数字炸弹客户端（图形界面，需IDEA运行）"),
     ("exp5", "GameIntegrationTest", "test",     "",               "实验五 UDP 对局集成测试（自动）"),
 ]
 

@@ -5,7 +5,7 @@
     <constraints>
       <xy x="20" y="20" width="980" height="700"/>
     </constraints>
-    <properties/>
+    <properties><background color="725536"/></properties>
     <border type="none"/>
     <children>
       <component id="a1001" class="ui.GradientHeader" binding="headerBar">
@@ -22,7 +22,7 @@
         <constraints>
           <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="7" hsize-policy="3" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
         </constraints>
-        <properties/>
+        <properties><background color="725536"/></properties>
         <border type="none"/>
         <children>
           <grid id="a1003" binding="sidePanel" layout-manager="GridLayoutManager" row-count="1" column-count="1" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
@@ -32,7 +32,7 @@
                 <maximum-size width="284" height="-1"/>
               </grid>
             </constraints>
-            <properties/>
+            <properties><background color="725536"/></properties>
             <border type="none"/>
             <children>
               <component id="a1004" class="ui.PlayerListPanel" binding="playerListPanel">
@@ -49,14 +49,14 @@
             <constraints>
               <grid row="0" column="1" row-span="1" col-span="1" vsize-policy="7" hsize-policy="7" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
             </constraints>
-            <properties/>
+            <properties><background color="725536"/></properties>
             <border type="none"/>
             <children>
               <component id="a1006" class="javax.swing.JLabel" binding="statusBanner">
                 <constraints>
                   <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="6" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
-                <properties>
+                <properties><foreground color="15331064"/>
                   <text value="输入昵称加入游戏 · 轮流猜 1–1000 的数字 · 命中炸弹者淘汰"/>
                 </properties>
                 <border type="none"/>
@@ -74,8 +74,8 @@
                 <constraints>
                   <grid row="2" column="0" row-span="1" col-span="1" vsize-policy="7" hsize-policy="7" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
                 </constraints>
-                <properties>
-                  <horizontalScrollBarPolicy value="22"/>
+                <properties><background color="923433"/>
+                  <horizontalScrollBarPolicy value="31"/>
                 </properties>
                 <border type="none"/>
                 <children>
@@ -97,7 +97,7 @@
         <constraints>
           <grid row="2" column="0" row-span="1" col-span="1" vsize-policy="1" hsize-policy="3" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
         </constraints>
-        <properties/>
+        <properties><background color="725536"/></properties>
         <border type="none"/>
         <children>
           <grid id="a1011" binding="joinRow" layout-manager="GridLayoutManager" row-count="1" column-count="7" same-size-horizontally="false" same-size-vertically="false" hgap="8" vgap="-1">
@@ -105,14 +105,14 @@
             <constraints>
               <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
             </constraints>
-            <properties/>
+            <properties><background color="725536"/></properties>
             <border type="none"/>
             <children>
               <component id="a1012" class="javax.swing.JLabel" binding="nickLabel">
                 <constraints>
                   <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
-                <properties>
+                <properties><foreground color="9216196"/>
                   <text value="昵称"/>
                 </properties>
                 <border type="none"/>
@@ -123,14 +123,14 @@
                     <preferred-size width="120" height="-1"/>
                   </grid>
                 </constraints>
-                <properties/>
+                <properties><background color="923433"/><foreground color="15331064"/></properties>
                 <border type="none"/>
               </component>
               <component id="a1014" class="javax.swing.JLabel" binding="hostLabel">
                 <constraints>
                   <grid row="0" column="2" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
-                <properties>
+                <properties><foreground color="9216196"/>
                   <text value="服务器"/>
                 </properties>
                 <border type="none"/>
@@ -141,7 +141,7 @@
                     <preferred-size width="130" height="-1"/>
                   </grid>
                 </constraints>
-                <properties>
+                <properties><background color="923433"/><foreground color="15331064"/>
                   <text value="localhost"/>
                 </properties>
                 <border type="none"/>
@@ -150,7 +150,7 @@
                 <constraints>
                   <grid row="0" column="4" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
-                <properties>
+                <properties><foreground color="9216196"/>
                   <text value="端口"/>
                 </properties>
                 <border type="none"/>
@@ -161,7 +161,7 @@
                     <preferred-size width="70" height="-1"/>
                   </grid>
                 </constraints>
-                <properties>
+                <properties><background color="923433"/><foreground color="15331064"/>
                   <text value="9900"/>
                 </properties>
                 <border type="none"/>
@@ -184,14 +184,14 @@
             <constraints>
               <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
             </constraints>
-            <properties/>
+            <properties><background color="725536"/></properties>
             <border type="none"/>
             <children>
               <component id="a1020" class="javax.swing.JLabel" binding="guessLabel">
                 <constraints>
                   <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
-                <properties>
+                <properties><foreground color="9216196"/>
                   <text value="猜测数字"/>
                 </properties>
                 <border type="none"/>
@@ -202,7 +202,7 @@
                     <preferred-size width="180" height="-1"/>
                   </grid>
                 </constraints>
-                <properties/>
+                <properties><background color="923433"/><foreground color="15331064"/></properties>
                 <border type="none"/>
               </component>
               <component id="a1022" class="ui.RoundedButton" binding="guessBtn">
