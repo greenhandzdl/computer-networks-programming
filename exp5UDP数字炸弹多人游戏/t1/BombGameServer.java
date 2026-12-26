@@ -241,7 +241,7 @@ public class BombGameServer {
 
         GameEngine.GuessOutcome out = engine.guess(name, msg.getNumber());
         if (!out.isSuccess()) {
-            send(ack(name, seq, false, errorText(out.getError()), msg.getNumber()), from);
+            send(ack(name, seq, false, errorText(out.getError(), engine.snapshot()), msg.getNumber()), from);
             return;
         }
         lastSeq.put(name, seq);
@@ -380,12 +380,15 @@ public class BombGameServer {
         }
     }
 
-    static String errorText(GameEngine.GuessError e) {
+    static String errorText(GameEngine.GuessError e, GameSnapshot s) {
         switch (e) {
             case NOT_PLAYING:   return "当前没有进行中的对局";
             case NOT_IN_GAME:   return "你不在本局游戏中或已被淘汰";
             case OUT_OF_RANGE:  return "数字必须在 " + GameEngine.MIN_NUMBER + "–" + GameEngine.MAX_NUMBER + " 之间";
             case NOT_YOUR_TURN: return "还没轮到你猜测";
+            case OUT_OF_CURRENT_RANGE:
+                return s == null ? "超出当前有效范围"
+                        : "超出当前有效范围（" + s.getLowHint() + "–" + s.getHighHint() + "）";
             default:            return "猜测被拒绝";
         }
     }

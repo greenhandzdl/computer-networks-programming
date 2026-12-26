@@ -96,7 +96,7 @@ class GameEngineTest {
         e.startGame();
 
         e.guess("A", 250);          // A 第 1 次（太小）
-        e.guess("B", 100);          // B 第 1 次（太小）
+        e.guess("B", 300);          // B 第 1 次（太小，仍在当前有效范围内）
         e.guess("A", 750);          // A 第 2 次（太大）
         e.guess("B", 500);          // B 第 2 次：命中炸弹（也计入）
         assertEquals(2, e.getGuessCount("B"));
@@ -104,6 +104,25 @@ class GameEngineTest {
         assertEquals(GameSnapshot.Phase.OVER, e.getPhase());
         assertEquals("A", e.getWinner());
         assertEquals(2, e.getGuessCount("A"));
+    }
+
+    @Test
+    @DisplayName("超出当前有效范围的猜测被拒绝，而不是回复太大/太小")
+    void outOfCurrentRangeRejected() {
+        GameEngine e = engine(500);
+        e.join("A");
+        e.join("B");
+        e.startGame();
+
+        e.guess("A", 250);                        // 太小 → 有效范围收窄为 251–1000
+        GameEngine.GuessOutcome low = e.guess("B", 100);
+        assertFalse(low.isSuccess(), "范围外的数字必须被拒绝");
+        assertEquals(GameEngine.GuessError.OUT_OF_CURRENT_RANGE, low.getError());
+        assertEquals(0, e.getGuessCount("B"), "被拒绝的猜测不计入统计");
+
+        // 边界内的数字仍然正常处理（251 是收窄后的下界）
+        assertEquals(GameSnapshot.Verdict.TOO_LOW, e.guess("B", 251).getVerdict());
+        assertEquals(1, e.getGuessCount("B"));
     }
 
     @Test

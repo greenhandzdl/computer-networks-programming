@@ -1,3 +1,4 @@
+import util.GameEngine;
 import util.GameMessage;
 import util.GameSnapshot;
 import util.UdpGameClient;
@@ -288,6 +289,22 @@ public class GameIntegrationTest {
             check(pv != null && pv.getGuessCount() == 1,
                     "重复报文只执行一次（" + onName + " 猜测次数 = 1，实际 "
                             + (pv == null ? -1 : pv.getGuessCount()) + "）");
+
+            // 场景 3.5：已被排除的数字（超出收窄后的有效范围）必须被拒绝，而不是回复“太大/太小”
+            if (s != null && s.getPhase() == GameSnapshot.Phase.PLAYING) {
+                int low = s.getLowHint();
+                int high = s.getHighHint();
+                int outside = low > GameEngine.MIN_NUMBER ? low - 1 : high + 1;
+                int seqOut = offTurn.client.nextSeq();
+                offTurn.client.sendGuess(outside, seqOut);
+                GameMessage ackOut = offTurn.awaitAck(seqOut, 3000);
+                check(ackOut != null && !ackOut.isAckOk(),
+                        "猜 " + outside + " 超出有效范围 " + low + "–" + high + "，被拒绝");
+                check(ackOut != null && ackOut.getContent() != null
+                                && ackOut.getContent().contains("超出"),
+                        "拒绝原因说明超出范围（实际: "
+                                + (ackOut == null ? "无ACK" : ackOut.getContent()) + "）");
+            }
         } finally {
             if (a != null) a.close();
             if (b != null) b.close();

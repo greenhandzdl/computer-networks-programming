@@ -255,6 +255,11 @@ public class BombGameClient {
             logPane.error("数字必须在 " + GameEngine.MIN_NUMBER + "–" + GameEngine.MAX_NUMBER + " 之间");
             return;
         }
+        GameSnapshot s = snapshot;   // 已被排除的范围不必发出去，省一次往返
+        if (s != null && (number < s.getLowHint() || number > s.getHighHint())) {
+            logPane.error("超出当前有效范围 " + s.getLowHint() + "–" + s.getHighHint() + "：范围外的数字不可能命中");
+            return;
+        }
         int seq = transport.nextSeq();
         pendingGuessSeq = seq;
         guessBtn.setEnabled(false);

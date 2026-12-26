@@ -33,7 +33,13 @@ public class GameEngine {
     public enum StartResult { OK, NOT_ENOUGH_PLAYERS, ALREADY_PLAYING }
 
     /** 猜测被拒绝的原因 */
-    public enum GuessError { NOT_PLAYING, NOT_IN_GAME, OUT_OF_RANGE, NOT_YOUR_TURN }
+    public enum GuessError {
+        NOT_PLAYING,        // 当前没有进行中的对局
+        NOT_IN_GAME,        // 不在本局游戏中或已被淘汰
+        OUT_OF_RANGE,       // 超出游戏固定范围 1–1000
+        NOT_YOUR_TURN,      // 还没轮到该玩家
+        OUT_OF_CURRENT_RANGE // 超出服务器已收窄的当前有效范围
+    }
 
     /** 一次猜测的完整结果：成功时 verdict 非 null，失败时 error 非 null */
     public static class GuessOutcome {
@@ -194,6 +200,11 @@ public class GameEngine {
         String current = aliveOrder.isEmpty() ? null : aliveOrder.get(turnPointer);
         if (!name.equals(current)) {
             return GuessOutcome.fail(GuessError.NOT_YOUR_TURN);
+        }
+        // 服务器已通过公开反馈把答案范围收窄到 [lowHint, highHint]，
+        // 范围外的数字必然猜错，属于无效输入：直接拒绝，而不是回复“太大/太小”
+        if (number < lowHint || number > highHint) {
+            return GuessOutcome.fail(GuessError.OUT_OF_CURRENT_RANGE);
         }
 
         r.guessCount++; // 有效猜测一律计数（含命中炸弹的那一次）
