@@ -7,7 +7,9 @@ import utils.GameSnapshot;
 import utils.Translate;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -189,5 +191,45 @@ class MessageTest {
         GameSnapshot s = ((GameMessage) Translate.fromBytes(Translate.toBytes(m))).getSnapshot();
         assertEquals(3, s.getPlayers().size(), "3 人局应按规则开局");
         assertNull(s.getBomb(), "对局中报文也不携带炸弹答案");
+    }
+
+    @Test
+    @DisplayName("500 名玩家的快照：往返后人数、顺序、统计都正确")
+    void bigSnapshotRoundTrip() throws Exception {
+        GameSnapshot s = new GameSnapshot();
+        List<GameSnapshot.PlayerView> players = new ArrayList<>();
+        for (int i = 0; i < 500; i++) {
+            players.add(new GameSnapshot.PlayerView("玩家" + i, i + 1, i % 17, i % 3 != 0));
+        }
+        s.setPlayers(players);
+        s.setPhase(GameSnapshot.Phase.PLAYING);
+        GameMessage m = new GameMessage(GameMessage.Command.STATE, "server", "大快照");
+        m.setSnapshot(s);
+
+        GameMessage back = (GameMessage) Translate.fromBytes(Translate.toBytes(m));
+        assertEquals(500, back.getSnapshot().getPlayers().size());
+        GameSnapshot.PlayerView last = back.getSnapshot().getPlayers().get(499);
+        assertEquals("玩家499", last.getName());
+        assertEquals(499 % 17, last.getGuessCount(), "统计字段应原样还原");
+        assertEquals(500, last.getJoinOrder(), "加入序号 = i + 1");
+    }
+
+    @Test
+    @DisplayName("反序列化得到的是独立副本：改原对象不影响已还原的报文")
+    void deserializedCopyIsIndependent() throws Exception {
+        GameMessage m = new GameMessage(GameMessage.Command.STATE, "server", "原始");
+        GameSnapshot s = snapshotFixture();
+        m.setSnapshot(s);
+        m.setReceiver("甲");
+        byte[] bytes = Translate.toBytes(m);
+
+        // 序列化之后再改原对象：还原出来的报文不应跟着变
+        s.setLowHint(999);
+        m.setReceiver("乙");
+
+        GameMessage back = (GameMessage) Translate.fromBytes(bytes);
+        assertEquals("原始", back.getContent());
+        assertEquals("甲", back.getReceiver(), "接收者应是字节流里的值，不是后来改的");
+        assertTrue(back.getSnapshot().getLowHint() != 999, "快照应是字节流里的那份，不受后续修改影响");
     }
 }

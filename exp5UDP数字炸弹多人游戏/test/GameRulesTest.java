@@ -201,4 +201,37 @@ class GameRulesTest {
         }
         assertTrue(GameMessage.Command.values().length >= 11, "应包含 JOIN/LEAVE/GUESS/RESULT/STATE/GAME_OVER/SYSTEM/DISCONNECT 等");
     }
+
+    @Test
+    @DisplayName("极端小范围 1–2：构造合法，炸弹必是 1 或 2，能正常打完一局")
+    void tinyRangeWorks() {
+        GameEngine e = new GameEngine(new Random(3), null, new GameRules(1, 2, 1, 16));
+        e.join("甲");
+        e.join("乙");
+        assertEquals(GameEngine.StartResult.OK, e.startGame());
+        int guard = 0;
+        while (e.getPhase() == GameSnapshot.Phase.PLAYING && guard++ < 5) {
+            GameSnapshot s = e.snapshot();
+            e.guess(e.getCurrentPlayer(), s.getLowHint());
+        }
+        assertEquals(GameSnapshot.Phase.OVER, e.getPhase());
+        int bomb = e.snapshot().getBomb();
+        assertTrue(bomb == 1 || bomb == 2, "炸弹只可能是 1 或 2，实际 " + bomb);
+    }
+
+    @Test
+    @DisplayName("跨度会导致 int 溢出的范围直接拒绝构造（否则开局时生成炸弹会抛异常）")
+    void overflowRangeRejected() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new GameRules(Integer.MIN_VALUE, Integer.MAX_VALUE, 2, 16));
+    }
+
+    @Test
+    @DisplayName("昵称上限为 1：1 个字符可以，2 个字符被拒")
+    void oneCharNameLimit() {
+        GameEngine e = new GameEngine(new Random(1), null, new GameRules(1, 100, 2, 1));
+        assertEquals(GameEngine.JoinResult.OK, e.join("甲"));
+        assertEquals(GameEngine.JoinResult.OK, e.join("乙"));
+        assertEquals(GameEngine.JoinResult.INVALID_NAME, e.join("甲乙"));
+    }
 }

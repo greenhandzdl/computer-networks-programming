@@ -89,7 +89,8 @@ public class GameEngine {
     private String winner;
     private final Random random;
     private final Integer forcedBomb; // 仅测试用：固定炸弹数字（null = 真随机）
-    private GameRules rules;   // 可在大厅阶段替换（见 setRules），对局中不允许改    // 可调规则：范围、最少人数、昵称长度
+    /** 可调规则：范围、最少人数、昵称长度；可在两局之间替换（见 setRules） */
+    private GameRules rules;
 
     public GameEngine() {
         this(null, null, null);
@@ -107,7 +108,6 @@ public class GameEngine {
         this.highHint = this.rules.maxNumber;
     }
 
-    /** 本局使用的规则（界面/服务器提示文案可直接读取，避免各处硬编码范围） */
     /**
      * 更换规则，只允许在**没有进行中的对局**时调用。
      * 对局中换规则会让已经收窄的有效范围与新的数字区间打架，因此明确拒绝，
@@ -125,6 +125,7 @@ public class GameEngine {
         return true;
     }
 
+    /** 本局使用的规则（界面/服务器提示文案可直接读取，避免各处硬编码范围） */
     public GameRules getRules() {
         return rules;
     }
@@ -185,7 +186,11 @@ public class GameEngine {
 
         roundNumber++;
         phase = GameSnapshot.Phase.PLAYING;
-        bomb = forcedBomb != null ? forcedBomb
+        // 固定炸弹只用于测试：换了更小的范围后旧值可能越界，越界就回退成随机，
+        // 否则这一局的炸弹永远落在有效范围之外，永远结束不了。
+        boolean forcedUsable = forcedBomb != null
+                && forcedBomb >= rules.minNumber && forcedBomb <= rules.maxNumber;
+        bomb = forcedUsable ? forcedBomb
                 : (rules.minNumber + random.nextInt(rules.maxNumber - rules.minNumber + 1));
         aliveOrder.clear();
         for (PlayerRecord r : players.values()) {

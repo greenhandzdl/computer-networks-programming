@@ -11,7 +11,10 @@ import utils.Texts;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -394,4 +397,156 @@ class GameRoomTest {
         }
     }
 
+    // ==================== 并发与极端输入 ====================
+
+    @Test
+    @DisplayName("并发猜测：同一玩家 16 个线程同时发不同的 seq，只执行一次")
+    void concurrentGuessesExecuteOnce() throws Exception {
+        FakeTransport t = new FakeTransport();
+        GameRoom room = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
+        t.setListener(room);
+        room.start();
+        try {
+            t.deliver(join("甲"), new FakeEndpoint("甲"));
+            t.deliver(join("乙"), new FakeEndpoint("乙"));
+            assertTrue(room.startNewGame());
+            String cur = room.getEngine().getCurrentPlayer();
+            int number = room.getEngine().snapshot().getLowHint();
+
+            int threads = 16;
+            CountDownLatch gate = new CountDownLatch(1);
+            Thread[] ts = new Thread[threads];
+            for (int i = 0; i < threads; i++) {
+                final int seq = 1000 + i;
+                ts[i] = new Thread(() -> {
+                    try {
+                        gate.await();
+                    } catch (InterruptedException ignored) {
+                        return;
+                    }
+                    t.deliver(guess(cur, number, seq), new FakeEndpoint(cur));
+                });
+                ts[i].start();
+            }
+            gate.countDown();
+            for (Thread th : ts) {
+                th.join(5000);
+            }
+            assertEquals(1, room.getEngine().getGuessCount(cur), "回合只推进一次，其余并发请求应被拒绝");
+        } finally {
+            room.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("并发加入：32 个线程同时加入，人数正确且加入序号互不相同")
+    void concurrentJoinsGetUniqueOrder() throws Exception {
+        FakeTransport t = new FakeTransport();
+        GameRoom room = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
+        t.setListener(room);
+        room.start();
+        try {
+            int n = 32;
+            Thread[] ts = new Thread[n];
+            for (int i = 0; i < n; i++) {
+                final String name = "玩家" + i;
+                ts[i] = new Thread(() -> t.deliver(join(name), new FakeEndpoint(name)));
+                ts[i].start();
+            }
+            for (Thread th : ts) {
+                th.join(5000);
+            }
+            assertEquals(n, room.getEngine().getPlayerCount());
+            Set<Integer> orders = new HashSet<>();
+            for (GameSnapshot.PlayerView v : room.getEngine().snapshot().getPlayers()) {
+                orders.add(v.getJoinOrder());
+            }
+            assertEquals(n, orders.size(), "加入序号不能重复");
+        } finally {
+            room.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("同名重复加入 5 次：名单里仍只有一个人")
+    void duplicateJoinIsIdempotent() {
+        FakeTransport t = new FakeTransport();
+        GameRoom room = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
+        t.setListener(room);
+        room.start();
+        try {
+            for (int i = 0; i < 5; i++) {
+                t.deliver(join("甲"), new FakeEndpoint("甲"));
+            }
+            assertEquals(1, room.getEngine().getPlayerCount(), "同名不能建出第二个玩家");
+        } finally {
+            room.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("空 sender 的 JOIN / GUESS：安全拒绝，不抛异常")
+    void nullSenderIsSafe() {
+        FakeTransport t = new FakeTransport();
+        GameRoom room = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
+        t.setListener(room);
+        room.start();
+        try {
+            t.deliver(join(null), new FakeEndpoint("x"));
+            GameMessage g = new GameMessage(GameMessage.Command.GUESS, null, "");
+            g.setNumber(5);
+            g.setSeq(1);
+            t.deliver(g, new FakeEndpoint("x"));
+            GameMessage ack = lastAck(t, 1);
+            assertNotNull(ack);
+            assertFalse(ack.isAckOk(), "不在名单里应被拒绝");
+        } finally {
+            room.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("极端 seq（int 最小值）：按普通序号处理，重发仍判重复")
+    void extremeSeqValues() {
+        FakeTransport t = new FakeTransport();
+        GameRoom room = new GameRoom(t, GameRules.standard(), 600_000, 600_000);
+        t.setListener(room);
+        room.start();
+        try {
+            t.deliver(join("甲"), new FakeEndpoint("甲"));
+            t.deliver(join("乙"), new FakeEndpoint("乙"));
+            assertTrue(room.startNewGame());
+            String cur = room.getEngine().getCurrentPlayer();
+            int number = room.getEngine().snapshot().getLowHint();
+
+            int seq = Integer.MIN_VALUE;
+            t.deliver(guess(cur, number, seq), new FakeEndpoint(cur));
+            assertTrue(lastAck(t, seq).isAckOk(), "极值 seq 只是普通序号，应正常执行");
+            t.deliver(guess(cur, number, seq), new FakeEndpoint(cur));
+            assertEquals("重复请求，已确认", lastAck(t, seq).getContent(), "同一个极值 seq 重发要判重复");
+        } finally {
+            room.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("心跳超时的玩家被 janitor 清理（无心跳即掉线）")
+    void janitorRemovesSilentPlayers() throws Exception {
+        FakeTransport t = new FakeTransport();
+        GameRoom room = new GameRoom(t, GameRules.standard(), 200, 60);   // 200ms 无心跳即掉线
+        t.setListener(room);
+        room.start();
+        try {
+            t.deliver(join("甲"), new FakeEndpoint("甲"));
+            t.deliver(join("乙"), new FakeEndpoint("乙"));
+            assertEquals(2, room.getEngine().getPlayerCount());
+            long deadline = System.currentTimeMillis() + 8000;
+            while (room.getEngine().getPlayerCount() > 0 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50);
+            }
+            assertEquals(0, room.getEngine().getPlayerCount(), "长时间无心跳的玩家应被清理");
+        } finally {
+            room.shutdown();
+        }
+    }
 }

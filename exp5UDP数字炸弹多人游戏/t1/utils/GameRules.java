@@ -26,6 +26,11 @@ public final class GameRules {
         if (minNumber >= maxNumber) {
             throw new IllegalArgumentException("minNumber 必须小于 maxNumber");
         }
+        // 跨度超过 int 时 max - min + 1 会溢出成负数，炸弹随机数直接抛异常；
+        // 与其在开局时炸得很晚，不如在构造规则时就拒绝。
+        if ((long) maxNumber - minNumber + 1 > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("数字范围跨度过大（max - min + 1 超出 int 表示范围）");
+        }
         if (minPlayers < 1) {
             throw new IllegalArgumentException("minPlayers 至少为 1");
         }

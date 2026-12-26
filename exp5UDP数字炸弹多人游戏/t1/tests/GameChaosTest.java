@@ -983,11 +983,12 @@ public class GameChaosTest {
                 sendRawOnce("127.0.0.1", port, new byte[0]);              // 空数据报（TCP 下为 0 长度帧）
                 sendRawOnce("127.0.0.1", port, randomBytes(17, 1L));       // 短随机串
                 sendRawOnce("127.0.0.1", port, randomBytes(512, 2L));      // 长随机串
+                sendRawOnce("127.0.0.1", port, randomBytes(9000, 3L));      // 超过 UDP 接收缓冲（8192），只能被截断丢弃
                 // 半截报文：把一条合法序列化报文砍掉一半再发
                 byte[] half = Translate.toBytes(new GameMessage(GameMessage.Command.GUESS, "攻击者", "半截"));
                 sendRawOnce("127.0.0.1", port, Arrays.copyOf(half, half.length / 2));
                 Thread.sleep(300);
-                check(server.isRunning(), "随机字节 / 空报文 / 半截报文后服务器未崩溃");
+                check(server.isRunning(), "随机字节 / 空报文 / 半截报文 / 超长报文后服务器未崩溃");
 
                 if (configure.PROTOCOL == configure.Protocol.TCP) {
                     // TCP 分帧：把一个合法帧拆成两段先后写出，服务器必须按 4 字节长度前缀重组
