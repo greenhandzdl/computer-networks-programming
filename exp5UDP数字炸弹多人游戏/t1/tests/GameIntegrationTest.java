@@ -23,7 +23,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * 2. 回合外猜测被拒绝（GUESS_ACK ackOk=false）；
  * 3. 重复报文（重发）只执行一次（服务器按 seq 去重）；
  * 4. 心跳超时清理：客户端静默后被判掉线移出；
- * 5. 对局中主动退出：剩余玩家立即获胜。
+ * 5. 对局中主动退出：剩余玩家立即获胜；
+ * 6. 坏路径：端口被占用时启动失败、服务器未启动时客户端收发不崩；
+ * 7. 服务器停止时主动广播 DISCONNECT，在线客户端不会卡在“已加入”。
  *
  * 运行：python3 run.py 选择本测试，或 java -cp outs/exp5 GameIntegrationTest
  */
@@ -241,7 +243,10 @@ public class GameIntegrationTest {
             b.awaitJoined(3000);
             server.startNewGame();
 
-            // 等待双方都收到“对局已开始、轮到 A”的状态广播（确保 B 猜测时服务器已处于 PLAYING）
+            // 等待双方都进入 PLAYING，并读出真实先手。
+            // 两名客户端的 JOIN 由服务器工作线程池并发处理，到达顺序不保证，
+            // 因此先手可能是 A 也可能是 B，不能写死。
+            String first = null;
             long deadline = System.currentTimeMillis() + 5000;
             while (System.currentTimeMillis() < deadline) {
                 GameSnapshot sa = a.lastSnapshot.get();
@@ -249,32 +254,40 @@ public class GameIntegrationTest {
                 if (sa != null && sb != null
                         && sa.getPhase() == GameSnapshot.Phase.PLAYING
                         && sb.getPhase() == GameSnapshot.Phase.PLAYING
-                        && "A".equals(sa.getCurrentPlayer())) {
+                        && sa.getCurrentPlayer() != null) {
+                    first = sa.getCurrentPlayer();
                     break;
                 }
                 Thread.sleep(30);
             }
+            TestClient onTurn = "B".equals(first) ? b : a;   // 真实先手
+            TestClient offTurn = onTurn == a ? b : a;        // 非先手
+            String onName = onTurn.name;
+            String offName = offTurn.name;
+            System.out.println("    先手玩家: " + first);
 
-            // 场景 2：B 在 A 的回合猜测 → 应被拒绝
-            int seqB = b.client.nextSeq();
-            b.client.sendGuess(500, seqB);
-            GameMessage ackB = b.awaitAck(seqB, 3000);
-            check(ackB != null && !ackB.isAckOk(), "回合外猜测被拒绝（ackOk=false）");
-            check(ackB != null && ackB.getContent() != null && ackB.getContent().contains("轮到你"),
+            // 场景 2：非先手玩家在别人的回合猜测 → 应被拒绝
+            int seqOff = offTurn.client.nextSeq();
+            offTurn.client.sendGuess(500, seqOff);
+            GameMessage ackOff = offTurn.awaitAck(seqOff, 3000);
+            check(ackOff != null && !ackOff.isAckOk(),
+                    offName + " 回合外猜测被拒绝（ackOk=false）");
+            check(ackOff != null && ackOff.getContent() != null && ackOff.getContent().contains("轮到你"),
                     "拒绝原因说明“还没轮到你”（实际: "
-                            + (ackB == null ? "无ACK" : ackB.getContent()) + "）");
+                            + (ackOff == null ? "无ACK" : ackOff.getContent()) + "）");
 
-            // 场景 3：A 同一 seq 的 GUESS 连发两次 → 只执行一次
-            int seqA = a.client.nextSeq();
-            a.client.sendGuess(250, seqA);
-            a.client.sendGuess(250, seqA); // 模拟 UDP 重发/重复报文
-            GameMessage ackA = a.awaitAck(seqA, 3000);
-            check(ackA != null && ackA.isAckOk(), "A 的猜测被正常处理");
+            // 场景 3：先手玩家同一 seq 的 GUESS 连发两次 → 只执行一次
+            int seqOn = onTurn.client.nextSeq();
+            onTurn.client.sendGuess(250, seqOn);
+            onTurn.client.sendGuess(250, seqOn); // 模拟 UDP 重发/重复报文
+            GameMessage ackOn = onTurn.awaitAck(seqOn, 3000);
+            check(ackOn != null && ackOn.isAckOk(), onName + " 的猜测被正常处理");
             Thread.sleep(200); // 等待状态广播
-            GameSnapshot s = a.lastSnapshot.get();
-            GameSnapshot.PlayerView av = s == null ? null : s.findPlayer("A");
-            check(av != null && av.getGuessCount() == 1,
-                    "重复报文只执行一次（A 猜测次数 = 1，实际 " + (av == null ? -1 : av.getGuessCount()) + "）");
+            GameSnapshot s = onTurn.lastSnapshot.get();
+            GameSnapshot.PlayerView pv = s == null ? null : s.findPlayer(onName);
+            check(pv != null && pv.getGuessCount() == 1,
+                    "重复报文只执行一次（" + onName + " 猜测次数 = 1，实际 "
+                            + (pv == null ? -1 : pv.getGuessCount()) + "）");
         } finally {
             if (a != null) a.close();
             if (b != null) b.close();
@@ -348,6 +361,74 @@ public class GameIntegrationTest {
         }
     }
 
+    // ==================== 场景 6：坏路径 ==================== 
+
+    private static void testBadPaths() throws Exception {
+        System.out.println("场景 6：坏路径——端口被占用、服务器未启动");
+
+        // 6.1 端口被占用：start() 必须抛 IllegalStateException，而不是静默失败或卡死
+        java.net.DatagramSocket busy = new java.net.DatagramSocket(0);
+        int busyPort = busy.getLocalPort();
+        BombGameServer dup = new BombGameServer(busyPort);
+        boolean threw = false;
+        try {
+            dup.start();
+        } catch (IllegalStateException e) {
+            threw = true;
+        } finally {
+            busy.close();
+        }
+        check(threw, "端口被占用时 start() 抛 IllegalStateException");
+        check(!dup.isRunning(), "绑定失败后服务器未进入运行态");
+
+        // 6.2 客户端连到没人监听的端口：UDP 不报错，发送与关闭都不能抛异常
+        int deadPort;
+        try (java.net.DatagramSocket probe = new java.net.DatagramSocket(0)) {
+            deadPort = probe.getLocalPort();
+        }
+        UdpGameClient dead = null;
+        boolean ok = true;
+        try {
+            dead = new UdpGameClient("127.0.0.1", deadPort);
+            dead.setMyName("孤岛");
+            dead.start();
+            dead.send(new GameMessage(GameMessage.Command.JOIN, "孤岛", ""));
+            Thread.sleep(300);          // 没有任何回应，接收线程也不应崩溃
+            dead.close();
+            dead.close();               // 幂等：重复关闭不抛异常
+        } catch (Exception e) {
+            ok = false;
+            System.out.println("    异常：" + e);
+        }
+        check(ok, "服务器未启动时客户端发送/关闭不抛异常");
+    }
+
+    // ==================== 场景 7：服务器停止时通知客户端 ==================== 
+
+    private static void testServerStopNotifiesClients() throws Exception {
+        System.out.println("场景 7：服务器停止 → 主动通知在线客户端");
+        BombGameServer server = startServer(45000, 10000);
+        int port = server.getBoundPort();
+        TestClient a = null, b = null;
+        try {
+            a = new TestClient("localhost", port, "甲");
+            b = new TestClient("localhost", port, "乙");
+            a.client.send(new GameMessage(GameMessage.Command.JOIN, "甲", ""));
+            b.client.send(new GameMessage(GameMessage.Command.JOIN, "乙", ""));
+            check(a.awaitJoined(3000) && b.awaitJoined(3000), "两名客户端加入成功");
+
+            server.stop();   // 停止前应广播 DISCONNECT
+
+            GameMessage d = a.awaitCommand(GameMessage.Command.DISCONNECT, 3000);
+            check(d != null, "客户端收到 DISCONNECT 通知");
+            check(d != null && "server".equals(d.getSender()), "通知来自服务器");
+        } finally {
+            if (a != null) a.close();
+            if (b != null) b.close();
+            server.stop();
+        }
+    }
+
     // ==================== 入口 ==================== 
 
     public static void main(String[] args) throws Exception {
@@ -356,6 +437,8 @@ public class GameIntegrationTest {
         testTurnAndDedup();
         testHeartbeatTimeout();
         testLeaveWins();
+        testBadPaths();
+        testServerStopNotifiesClients();
         System.out.println();
         System.out.println("GameIntegrationTest: 通过 " + passed + "  失败 " + failed);
         System.exit(failed == 0 ? 0 : 1);

@@ -20,6 +20,7 @@ public class GameMessage implements Serializable {
         STATE, STATE_REQUEST,           // 状态快照广播 / 客户端请求同步
         GAME_OVER,                      // 对局结束（含最终统计与炸弹答案）
         SYSTEM,                         // 系统通知
+        DISCONNECT,                     // 服务器即将停止，通知客户端释放连接（避免客户端卡在“已加入”）
         HEARTBEAT                       // 心跳保活（刷新服务器侧的活跃时间）
     }
 

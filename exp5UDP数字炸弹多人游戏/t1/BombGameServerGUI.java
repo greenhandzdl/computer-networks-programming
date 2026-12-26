@@ -137,6 +137,14 @@ public class BombGameServerGUI implements BombGameServer.Listener {
             JOptionPane.showMessageDialog(mainPanel, "端口号必须是数字", "输入错误", JOptionPane.ERROR_MESSAGE);
             return;
         }
+        if (port < 1 || port > 65535) {
+            // 端口越界时 DatagramSocket 抛的是 IllegalArgumentException，
+            // 若不在这里拦住，界面会永久停在“启动中…”
+            JOptionPane.showMessageDialog(mainPanel, "端口号必须在 1–65535 之间", "输入错误", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        BombGameServer old = server;
+        if (old != null) old.stop();   // 避免遗留的旧实例仍占着端口
         BombGameServer s = new BombGameServer(port);
         s.setListener(this);
         server = s;
@@ -156,6 +164,14 @@ public class BombGameServerGUI implements BombGameServer.Listener {
                             "无法绑定端口 " + port + "：\n" + e.getMessage()
                                     + "\n\n请检查端口是否被占用（lsof -i UDP:" + port + "）或更换端口后点【启动服务器】。",
                             "启动失败", JOptionPane.ERROR_MESSAGE);
+                    onServerStopped();
+                });
+            } catch (Throwable e) {
+                // 兜底：任何异常都必须恢复界面，避免永久停在“启动中…”
+                SwingUtilities.invokeLater(() -> {
+                    logPane.error("服务器启动异常：" + e);
+                    JOptionPane.showMessageDialog(mainPanel,
+                            "服务器启动失败：\n" + e, "启动失败", JOptionPane.ERROR_MESSAGE);
                     onServerStopped();
                 });
             }

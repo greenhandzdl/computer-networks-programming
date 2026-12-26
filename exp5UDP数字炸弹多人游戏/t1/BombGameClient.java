@@ -73,6 +73,8 @@ public class BombGameClient {
     private volatile String myName;
     private volatile GameSnapshot snapshot;
     private volatile Integer pendingGuessSeq; // 等待 ACK 的猜测序号
+    private volatile boolean joining;         // 正在等待 JOIN_OK（防重复点击/重复加入）
+    private int session;                      // 会话代号：关闭/新建连接时递增，用于丢弃迟到报文
     private Timer joinWatchdog;
 
     private static final String DEFAULT_BANNER = "输入昵称加入游戏 · 轮流猜 1–1000 的数字 · 命中炸弹者淘汰";
@@ -169,7 +171,7 @@ public class BombGameClient {
     // ==================== 业务动作（EDT） ====================
 
     private void doJoin() {
-        if (joined) return;
+        if (joined || joining) return;   // 已加入 / 正在加入中，忽略重复触发
         String name = nicknameField.getText().trim();
         String host = hostField.getText().trim();
         String portStr = portField.getText().trim();
@@ -184,17 +186,28 @@ public class BombGameClient {
             JOptionPane.showMessageDialog(mainPanel, "端口号必须是数字", "输入错误", JOptionPane.ERROR_MESSAGE);
             return;
         }
+        if (port < 1 || port > 65535) {
+            JOptionPane.showMessageDialog(mainPanel, "端口号必须在 1–65535 之间", "输入错误", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        closeTransport();                       // 清理上一次连接残留（超时/异常后可能还有 socket）
+        final int sid = ++session;
         try {
             transport = new UdpGameClient(host, port);
         } catch (Exception ex) {
             transport = null;
-            JOptionPane.showMessageDialog(mainPanel, "无法创建网络客户端：" + ex.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(mainPanel,
+                    "无法创建网络客户端：" + ex.getMessage() + "\n请检查服务器地址是否正确。",
+                    "连接失败", JOptionPane.ERROR_MESSAGE);
             return;
         }
         transport.setMyName(name);
-        transport.setHandler(this::onMessage);
+        transport.setHandler(msg -> onMessage(sid, msg));
         transport.start();
         transport.send(new GameMessage(GameMessage.Command.JOIN, name, ""));
+
+        joining = true;
         myName = name;
         joined = false; // 等待 JOIN_OK 确认
         joinBtn.setEnabled(false);
@@ -203,13 +216,29 @@ public class BombGameClient {
         connPill.setColor(Theme.AMBER);
         logPane.system("正在连接 " + host + ":" + port + " …");
 
-        joinWatchdog = new Timer(3000, e -> {
-            if (!joined) {
-                logPane.error("连接超时：服务器无响应。请确认服务器已启动、地址与端口正确。");
-            }
-        });
+        joinWatchdog = new Timer(3000, e -> onJoinTimeout(sid, host, port));
         joinWatchdog.setRepeats(false);
         joinWatchdog.start();
+    }
+
+    /**
+     * 加入超时。服务器没开 / 地址端口写错 / 被防火墙拦截时，UDP 不会报错，
+     * 只能靠超时判定；此时必须把界面恢复到“未加入”，否则按钮会永久卡在“加入中…”。
+     */
+    private void onJoinTimeout(int sid, String host, int port) {
+        if (sid != session || joined) return;   // 已成功加入，或已切换到别的会话
+        closeTransport();
+        resetToNotJoined();
+        connPill.setText("连接失败");
+        connPill.setColor(Theme.RED);
+        logPane.error("连接超时：" + host + ":" + port + " 在 3 秒内无响应。");
+        JOptionPane.showMessageDialog(mainPanel,
+                "连接 " + host + ":" + port + " 超时。\n\n请检查：\n"
+                        + "① 服务器是否已启动（服务器窗口左上角应显示“运行中 · 端口 ”）\n"
+                        + "② 服务器地址与端口是否填写正确\n"
+                        + "③ 防火墙是否拦截了 UDP 报文\n\n"
+                        + "确认后可直接再次点击【加入游戏】重试。",
+                "连接失败", JOptionPane.WARNING_MESSAGE);
     }
 
     private void doGuess() {
@@ -260,6 +289,7 @@ public class BombGameClient {
     }
 
     private void closeTransport() {
+        session++;                        // 使旧会话的迟到报文失效
         if (transport != null) {
             transport.close();
             transport = null;
@@ -272,6 +302,7 @@ public class BombGameClient {
 
     private void resetToNotJoined() {
         joined = false;
+        joining = false;
         myName = null;
         snapshot = null;
         pendingGuessSeq = null;
@@ -290,8 +321,11 @@ public class BombGameClient {
 
     // ==================== 网络回调（接收线程 → EDT） ====================
 
-    private void onMessage(GameMessage msg) {
-        SwingUtilities.invokeLater(() -> handleOnEdt(msg));
+    private void onMessage(int sid, GameMessage msg) {
+        SwingUtilities.invokeLater(() -> {
+            if (sid != session) return;   // 上一个会话的迟到报文，直接丢弃
+            handleOnEdt(msg);
+        });
     }
 
     private void handleOnEdt(GameMessage msg) {
@@ -299,6 +333,7 @@ public class BombGameClient {
             case JOIN_OK:
                 if (joinWatchdog != null) joinWatchdog.stop();
                 joined = true;
+                joining = false;
                 joinBtn.setText("已加入 ✓");
                 connPill.setText("已加入");
                 connPill.setColor(Theme.GREEN);
@@ -343,9 +378,25 @@ public class BombGameClient {
             case SYSTEM:
                 logPane.system(msg.getContent());
                 break;
+            case DISCONNECT:
+                onServerDisconnected(msg.getContent());
+                break;
             default:
                 break;
         }
+    }
+
+    /**
+     * 服务器通知停止：UDP 下服务器突然消失时客户端无从感知，因此由服务器主动广播 DISCONNECT，
+     * 客户端收到后立刻释放连接并把界面恢复到“未加入”。
+     */
+    private void onServerDisconnected(String reason) {
+        if (!joined && transport == null) return;   // 已经恢复过，忽略重复通知
+        closeTransport();
+        resetToNotJoined();
+        connPill.setText("已断开");
+        connPill.setColor(Theme.RED);
+        logPane.error(reason == null || reason.isEmpty() ? "服务器已停止。" : reason);
     }
 
     private void logResult(GameMessage msg) {
@@ -417,20 +468,14 @@ public class BombGameClient {
         refreshGuessControls();
     }
 
-    /** 猜测控件可用性：加入后且存活可输入；仅当前回合且无未确认猜测时可点“猜！” */
+    /** 猜测控件可用性：仅“对局中 + 存活”可输入；仅“我的回合 + 无未确认猜测”可点【猜！】 */
     private void refreshGuessControls() {
         GameSnapshot s = snapshot;
-        boolean canType = joined && s != null && s.getPhase() == GameSnapshot.Phase.PLAYING;
-        boolean myTurn = false;
-        if (canType && pendingGuessSeq == null && myName != null) {
-            GameSnapshot.PlayerView me = s.findPlayer(myName);
-            myTurn = me != null && me.isAlive() && myName.equals(s.getCurrentPlayer());
-        }
-        if (joined && s != null) {
-            GameSnapshot.PlayerView me = s.findPlayer(myName);
-            canType = me != null && me.isAlive();
-        }
-        guessField.setEnabled(canType);
+        GameSnapshot.PlayerView me = (s != null && myName != null) ? s.findPlayer(myName) : null;
+        boolean alive = joined && s != null && me != null && me.isAlive();
+        boolean playing = alive && s.getPhase() == GameSnapshot.Phase.PLAYING;
+        boolean myTurn = playing && pendingGuessSeq == null && myName.equals(s.getCurrentPlayer());
+        guessField.setEnabled(playing);
         guessBtn.setEnabled(myTurn);
     }
 

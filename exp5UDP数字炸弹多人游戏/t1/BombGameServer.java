@@ -136,6 +136,9 @@ public class BombGameServer {
     public synchronized void stop() {
         if (!running) return;
         running = false;
+        // 先广播“服务器要停了”，让在线客户端立刻回到待加入态；
+        // 否则客户端要等下一次猜测 ACK 超时（约 7 秒）才会发现服务器已经没了
+        broadcast(new GameMessage(GameMessage.Command.DISCONNECT, "server", "服务器已停止"));
         if (janitor != null) janitor.shutdownNow();
         if (workers != null) workers.shutdownNow();
         if (socket != null && !socket.isClosed()) socket.close();
