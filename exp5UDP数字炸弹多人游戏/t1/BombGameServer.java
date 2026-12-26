@@ -148,7 +148,6 @@ public class BombGameServer {
 
     public boolean isRunning() { return running; }
     public int getBoundPort() { return boundPort; }
-    public GameEngine getEngine() { return engine; }
     public Collection<String> getPlayerNames() { return engine.getPlayerNames(); }
 
     // ==================== 对局控制 ==================== 
@@ -181,7 +180,6 @@ public class BombGameServer {
             Object obj = Translate.fromBytes(data);
             if (!(obj instanceof GameMessage)) return;
             GameMessage msg = (GameMessage) obj;
-            msg.setTimestamp(System.currentTimeMillis());
             touch(msg.getSender());
             switch (msg.getCommand()) {
                 case JOIN:            handleJoin(msg, from); break;

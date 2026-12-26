@@ -85,7 +85,6 @@ public class GameEngine {
     private int highHint = MAX_NUMBER;
     private String lastGuesser;
     private Integer lastNumber;
-    private GameSnapshot.Verdict lastVerdict;
     private String winner;
     private final Random random;
     private final Integer forcedBomb; // 仅测试用：固定炸弹数字（null = 真随机）
@@ -168,7 +167,6 @@ public class GameEngine {
         highHint = MAX_NUMBER;
         lastGuesser = null;
         lastNumber = null;
-        lastVerdict = null;
         winner = null;
         return StartResult.OK;
     }
@@ -212,7 +210,6 @@ public class GameEngine {
         }
         lastGuesser = name;
         lastNumber = number;
-        lastVerdict = verdict;
 
         if (verdict == GameSnapshot.Verdict.BOMB) {
             r.alive = false;
@@ -248,10 +245,8 @@ public class GameEngine {
         s.setPlayers(views);
         s.setLastGuesser(lastGuesser);
         s.setLastNumber(lastNumber);
-        s.setLastVerdict(lastVerdict);
         s.setLowHint(lowHint);
         s.setHighHint(highHint);
-        s.setServerTime(System.currentTimeMillis());
         return s;
     }
 

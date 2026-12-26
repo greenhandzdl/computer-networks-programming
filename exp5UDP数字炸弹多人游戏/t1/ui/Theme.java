@@ -17,8 +17,9 @@ public final class Theme {
     }
 
     // ---- 背景与面板 ----
-    public static final Color BG        = new Color(0x0B1220); // 页面深底
-    public static final Color PANEL     = new Color(0x131D33); // 面板
+    // 页面深底 #0B1220、面板 #131D33 由两个 .form 的 <background> 直接定义
+    //（表单是配色的唯一来源，见 BombGameServerGUI.form / BombGameClient.form），
+    // 这里只保留自绘组件用得到的颜色。
     public static final Color CARD      = new Color(0x1B2A47); // 卡片
     public static final Color CARD_LINE = new Color(0x2C3E66); // 卡片描边/分隔
     public static final Color FIELD_BG  = new Color(0x0E1729); // 输入框/日志底

@@ -2,7 +2,6 @@ package ui;
 
 import javax.swing.*;
 import javax.swing.text.BadLocationException;
-import javax.swing.text.SimpleAttributeSet;
 import javax.swing.text.Style;
 import javax.swing.text.StyleConstants;
 import javax.swing.text.StyledDocument;
@@ -97,12 +96,4 @@ public class EventLogPane extends JTextPane {
     public void bomb(String text)    { append(text, LogType.BOMB); }
     public void win(String text)     { append(text, LogType.WIN); }
     public void error(String text)   { append(text, LogType.ERROR); }
-
-    public void clearLog() {
-        try {
-            getStyledDocument().remove(0, getStyledDocument().getLength());
-        } catch (BadLocationException e) {
-            // ignore
-        }
-    }
 }

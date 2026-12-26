@@ -4,7 +4,6 @@ import util.GameSnapshot;
 
 import javax.swing.*;
 import java.awt.*;
-import java.util.List;
 
 /**
  * 玩家列表面板（服务器与客户端界面共用）：

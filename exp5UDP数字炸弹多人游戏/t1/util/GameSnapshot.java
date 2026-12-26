@@ -48,10 +48,8 @@ public class GameSnapshot implements Serializable {
     private List<PlayerView> players = new ArrayList<>();
     private String lastGuesser;
     private Integer lastNumber;
-    private Verdict lastVerdict;
     private int lowHint = 1;           // 由公开反馈推算的当前可能范围下界
     private int highHint = 1000;       // 上界
-    private long serverTime;
 
     public Phase getPhase() { return phase; }
     public void setPhase(Phase phase) { this.phase = phase; }
@@ -69,14 +67,10 @@ public class GameSnapshot implements Serializable {
     public void setLastGuesser(String lastGuesser) { this.lastGuesser = lastGuesser; }
     public Integer getLastNumber() { return lastNumber; }
     public void setLastNumber(Integer lastNumber) { this.lastNumber = lastNumber; }
-    public Verdict getLastVerdict() { return lastVerdict; }
-    public void setLastVerdict(Verdict lastVerdict) { this.lastVerdict = lastVerdict; }
     public int getLowHint() { return lowHint; }
     public void setLowHint(int lowHint) { this.lowHint = lowHint; }
     public int getHighHint() { return highHint; }
     public void setHighHint(int highHint) { this.highHint = highHint; }
-    public long getServerTime() { return serverTime; }
-    public void setServerTime(long serverTime) { this.serverTime = serverTime; }
 
     /** 在玩家列表中查找某个玩家的视图（找不到返回 null） */
     public PlayerView findPlayer(String name) {
