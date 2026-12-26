@@ -2,6 +2,7 @@ package utils.tcp;
 
 import utils.ClientTransport;
 import utils.GameMessage;
+import utils.TransportLimits;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -33,7 +34,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class TcpClientTransport implements ClientTransport {
 
     /** 单帧上限：与服务器端保持一致 */
-    private static final int MAX_FRAME_BYTES = 8 * 1024 * 1024;
     private static final int CONNECT_TIMEOUT_MS = 5000;
 
     private final String host;
@@ -191,7 +191,7 @@ public class TcpClientTransport implements ClientTransport {
         DataInputStream i = in;
         if (i == null) throw new EOFException("连接未建立");
         int len = i.readInt();
-        if (len <= 0 || len > MAX_FRAME_BYTES) {
+        if (!TransportLimits.isValidFrameLength(len)) {
             throw new IOException("非法帧长度: " + len);
         }
         byte[] payload = new byte[len];

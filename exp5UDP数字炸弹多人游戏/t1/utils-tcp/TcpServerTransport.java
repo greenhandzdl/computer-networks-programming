@@ -3,6 +3,7 @@ package utils.tcp;
 import utils.Endpoint;
 import utils.GameMessage;
 import utils.ServerTransport;
+import utils.TransportLimits;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -39,9 +40,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 所有写操作按连接加锁，避免多线程同时写同一个流导致帧交叉。
  */
 public class TcpServerTransport implements ServerTransport {
-
-    /** 单帧上限：防止对端谎报长度导致一次性分配过大内存 */
-    private static final int MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
     private final int requestedPort;
     private final Map<String, TcpEndpoint> connections = new ConcurrentHashMap<>();
@@ -212,7 +210,7 @@ public class TcpServerTransport implements ServerTransport {
         /** 读一帧：4 字节大端长度 + 负载，负载单独反序列化（不能直接包 socket） */
         Object readFrame() throws IOException, ClassNotFoundException {
             int len = in.readInt();
-            if (len <= 0 || len > MAX_FRAME_BYTES) {
+            if (!TransportLimits.isValidFrameLength(len)) {
                 throw new IOException("非法帧长度: " + len);
             }
             byte[] payload = new byte[len];

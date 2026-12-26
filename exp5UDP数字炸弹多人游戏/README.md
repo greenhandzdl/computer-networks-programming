@@ -36,6 +36,7 @@ exp5UDP数字炸弹多人游戏/
 │   ├── MessageTest.java           #   报文序列化与畸形输入（13 项）
 │   ├── GameRoomTest.java          #   房间内部：猜测/去重/掉线/自动开局（12 项）
 │   ├── RoomManagerTest.java       #   多房间：建房/加入/退出/解散/隔离（21 项）
+│   ├── TransportLimitsTest.java   #   传输层上限：UDP 8192 / TCP 帧 8MB（3 项）
 │   └── Fakes.java                 #   共用的假传输层与假对端（非测试类）
 └── t1/
     ├── configure.java             # ★ 全局开关：PROTOCOL（UDP/TCP）与 RULES（游戏规则）
@@ -45,7 +46,7 @@ exp5UDP数字炸弹多人游戏/
     ├── BombGameClient.java        # 客户端（图形界面，.form 绑定）
     ├── BombGameClient.form        #   IDEA GUI 设计器表单（bind-to-class）
     ├── tests/
-    │   ├── GameIntegrationTest.java # 端到端集成测试（UDP / TCP 各 7 场景 31 断言）
+    │   ├── GameIntegrationTest.java # 端到端集成测试（UDP / TCP 各 8 场景，40 / 42 断言）
     │   └── GameChaosTest.java       # 弱网 / 恶意报文 / 高负载压测（48 断言）
     ├── utils/                     # ★ 与传输无关层（package utils）
     │   ├── GameMessage.java       #   报文协议对象（Serializable + 命令枚举）
@@ -60,7 +61,8 @@ exp5UDP数字炸弹多人游戏/
     │   ├── ServerTransport.java   #   传输层接口（服务器侧）
     │   ├── Endpoint.java          #   对端抽象（UDP = 地址，TCP = 连接）
     │   ├── ServerEvents.java      #   日志/房间列表/房间快照回调
-    │   └── Translate.java         #   对象序列化（同实验四设计）
+    │   ├── Translate.java         #   对象序列化（同实验四设计）
+    │   └── TransportLimits.java   #   传输层上限：UDP 数据报 8192 / TCP 帧 8MB
     ├── utils-udp/                 # UDP 传输实现（package utils.udp）
     │   ├── UdpServerTransport.java #   单 DatagramSocket + 线程池
     │   └── UdpClientTransport.java #   ACK/重发/去重/心跳
@@ -114,7 +116,8 @@ public static Protocol PROTOCOL = Protocol.UDP;   // ← 改成 Protocol.TCP 即
 ```
 
 客户端与服务器同时生效（两者都从 `configure` 取实现），**逻辑层与界面层一行都不用改**。
-集成测试正是用这一点：同一份测试代码对 UDP、TCP 各跑一遍，各 31 项断言。
+集成测试正是用这一点：同一份测试代码对 UDP、TCP 各跑一遍（UDP 40 项、TCP 42 项断言）；
+两种传输对非法输入的处理不同，这部分按传输分别断言（见“测试结果”里的场景 8）。
 
 两套实现只在“怎么送”上不同：
 
@@ -369,8 +372,8 @@ java -cp ../outs/manual BombGameServer       # 命令行版服务器
 
 ### 测试
 ```bash
-python3 run.py --test                        # JUnit：93 项（引擎 13 + 边界 19 + 规则 15 + 报文 13 + 房间 12 + 多房间 21）
-python3 run.py 20                            # 集成测试：7 场景 × UDP/TCP 两种传输（62 项断言）
+python3 run.py --test                        # JUnit：96 项（引擎 13 + 边界 19 + 规则 15 + 报文 13 + 房间 12 + 多房间 21 + 上限 3）
+python3 run.py 20                            # 集成测试：8 场景 × UDP/TCP（82 项断言：UDP 40 + TCP 42）
 python3 run.py 21                            # 混沌测试：弱网 / 恶意报文 / 高负载 + EDT 响应度
 ```
 
@@ -383,7 +386,7 @@ GameEngineTest（JUnit 5，13 项全部通过）：
 - 加入规则（空昵称、对局中同名、大堂重连）/ 开始规则（<2 人、重复开始）
 - 退出规则（大堂移出、对局判负、退出当前猜测者回合顺延）/ 多局重置 / 范围单调且含炸弹
 
-GameIntegrationTest（真实端到端，UDP 与 TCP 各跑一遍，各 31 项断言全部通过）：
+GameIntegrationTest（真实端到端，UDP 与 TCP 各跑一遍，82 项断言全部通过）：
 - 三人完整对局：加入→开局→按回合二分猜测→淘汰→决出赢家；最终统计正确；
   对局进行中所有广播快照均未泄露炸弹
 - 回合外猜测被拒（GUESS_ACK ackOk=false，原因“还没轮到你猜测”）
@@ -393,6 +396,9 @@ GameIntegrationTest（真实端到端，UDP 与 TCP 各跑一遍，各 31 项断
 - 对局中主动退出 → 剩余玩家立即获胜并收到 GAME_OVER
 - 坏路径：端口被占用时 start() 抛 IllegalStateException；服务器未启动时客户端收发不崩
 - 服务器停止时主动广播 DISCONNECT，在线客户端不会卡在“已加入”
+- 非法输入（两种传输分开断言）：UDP 的超大 / 空 / 垃圾 / 半截数据报一律丢弃，
+  服务器照常服务；TCP 的帧长度 0、-1、8MB+1 与垃圾负载都只断开该连接，
+  半帧后断开也能正常清理，其它客户端不受影响（每个注入点后都跟一次存活探针）
 
 GameRulesTest（JUnit 5，15 项全部通过）：
 - 默认规则 1–1000 / 至少 2 人 / 昵称 ≤16；非法规则参数（min≥max、人数<1、昵称长度<1）构造即拒
@@ -432,6 +438,11 @@ RoomManagerTest（JUnit 5，21 项全部通过；时间由测试手动推进，�
 - 同名重连：换了端点后广播发给新端点，旧端点不再收到任何报文
 - 12 个房间按编号排序（R0002 排在 R0010 前面，靠房间号补零）
 - 并发：同一个人同时点两个房间的“加入”，最终只进了一个房间
+
+TransportLimitsTest（JUnit 5，3 项全部通过）：边界值钉死两种传输的不同规则
+- UDP 数据报：1 与 8192 可以发，8193、0、负数一律不发
+- TCP 帧长度：1 与 8MB 合法；0、-1、8MB+1、int 最小/最大值都是非法帧
+- 同一个大小 8193：TCP 帧长度合法，但塞不进 UDP 数据报（两种规则确实不同）
 
 GameEngineBoundaryTest（JUnit 5，19 项全部通过；只摆状态、不碰网络）：
 - 淘汰后回合必须交给“下一位”：末位淘汰回绕到第一位，不能跳过一人
@@ -503,7 +514,7 @@ GameChaosTest（真实网络，48 项断言全部通过，空闲机器约 65 秒
 | 评分项 | 本实现 |
 |--------|--------|
 | UDP 通信模块（15） | DatagramSocket 无连接收发、Serializable 报文协议、ACK/重发/去重/心跳，保留报文边界 |
-| 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；93 项 JUnit + 31×2 项集成断言 + 48 项混沌/压测断言 |
+| 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；96 项 JUnit + 82 项集成断言 + 48 项混沌/压测断言 |
 | 功能完成结果正确（15） | run.py 一键运行；集成测试验证端到端正确性；界面截图佐证 |
 | 图形界面（25） | IDEA 设计器 .form 绑定（单一布局源，预览即最终效果）；深夜街机主题、渐变标题栏、玩家卡片、范围显示器、彩色日志 |
 | 代码规范性（15） | utils / utils-udp / utils-tcp / ui / tests 分包（包名与目录对应）、中文 Javadoc、线程模型文档、协议表、本文档 |

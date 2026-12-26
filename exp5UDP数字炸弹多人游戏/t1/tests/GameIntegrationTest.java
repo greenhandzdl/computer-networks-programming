@@ -2,6 +2,7 @@ import utils.GameEngine;
 import utils.GameMessage;
 import utils.GameSnapshot;
 import utils.ClientTransport;
+import utils.TransportLimits;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +27,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * 4. 心跳超时清理：客户端静默后被判掉线移出；
  * 5. 对局中主动退出：剩余玩家立即获胜；
  * 6. 坏路径：端口被占用时启动失败、服务器未启动时客户端收发不崩；
- * 7. 服务器停止时主动广播 DISCONNECT，在线客户端不会卡在“已加入”。
+ * 7. 服务器停止时主动广播 DISCONNECT，在线客户端不会卡在“已加入”；
+ * 8. 非法输入：UDP 的坏数据报被丢弃、TCP 的坏帧只断该连接（两种传输规则不同，分开断言）。
  *
  * 多房间协议：每个场景都由第一个客户端 ROOM_CREATE 建房，拿到房间号后其余客户端
  * 带房间号 JOIN；自动开局与单人房解散被关闭（构造器传极大值），开局仍由 startNewGame() 显式驱动。
@@ -487,6 +489,173 @@ public class GameIntegrationTest {
         }
     }
 
+    // ==================== 场景 8：非法输入（两种传输的规则不一样） ====================
+
+    /**
+     * UDP 与 TCP 对坏输入的处理机制完全不同，必须分开测：
+     *
+     * - UDP 没有连接：坏数据报（超大 / 空 / 垃圾 / 半截）只能在收包处丢弃，
+     *   丢弃之后服务器必须照常服务；
+     * - TCP 有连接与分帧：坏帧（长度 0、负数、超过 8MB、负载不是对象、半帧后断开）
+     *   只能断掉“这一条连接”，其他客户端与服务器本身都不受影响。
+     *
+     * 每个注入点后面都跟一次“正常客户端还能收到状态”的探针，确保不是“看起来没崩”而已。
+     */
+    private static void testIllegalFrames() throws Exception {
+        System.out.println("场景 8：非法输入（" + configure.PROTOCOL + " 的处理方式不同）");
+        BombGameServer server = startServer(45000);
+        int port = server.getBoundPort();
+        TestClient good = null;
+        try {
+            good = new TestClient("localhost", port, "正常玩家");
+            String roomId = createRoom(good, "非法输入房");
+            check(roomId != null, "正常玩家建房成功（用它当“服务器还活着”的探针）");
+
+            if (configure.PROTOCOL == configure.Protocol.TCP) {
+                // 帧长度非法：0、负数、超过 8MB。都不能照着长度分配内存，只能断开该连接
+                check(tcpBadFrameClosesConnection(port, 0), "TCP 帧长度 0 → 服务器关闭该连接");
+                check(probeAlive(good), "TCP 坏帧之后，正常客户端仍能收到状态");
+                check(tcpBadFrameClosesConnection(port, -1), "TCP 帧长度 -1 → 服务器关闭该连接");
+                check(probeAlive(good), "TCP 负数帧长之后，正常客户端仍能收到状态");
+                check(tcpBadFrameClosesConnection(port, TransportLimits.MAX_FRAME_BYTES + 1),
+                        "TCP 帧长度超过上限（8MB+1）→ 关闭该连接，不按谎报长度分配内存");
+                check(probeAlive(good), "TCP 超限帧长之后，正常客户端仍能收到状态");
+
+                // 长度合法但负载是随机字节：反序列化失败，同样只断这一条
+                check(tcpBadPayloadClosesConnection(port), "TCP 负载是随机字节 → 只断该连接");
+                check(probeAlive(good), "TCP 垃圾负载之后，正常客户端仍能收到状态");
+
+                // 只发半个帧就断开：读线程遇到 EOF 正常退出，服务器还要能接新连接
+                check(tcpHalfFrameThenClose(port), "TCP 半帧后断开 → 服务器不崩，新连接仍能正常收发");
+                check(probeAlive(good), "TCP 半帧断开之后，正常客户端仍能收到状态");
+            } else {
+                // 超过 8192 字节的数据报：整包丢弃（UDP 大包会被分片，截断后反序列化失败）
+                check(udpSendRaw(port, new byte[TransportLimits.MAX_DATAGRAM_BYTES + 1000]),
+                        "UDP 超大报文（9192 字节）已发出");
+                check(probeAlive(good), "UDP 超大报文之后，服务器仍正常（坏包被丢弃）");
+
+                // 空数据报：没有可反序列化的内容
+                check(udpSendRaw(port, new byte[0]), "UDP 空数据报已发出");
+                check(probeAlive(good), "UDP 空数据报之后，服务器仍正常");
+
+                // 随机垃圾字节：反序列化必然失败
+                byte[] junk = new byte[200];
+                new java.util.Random(20261227L).nextBytes(junk);
+                check(udpSendRaw(port, junk), "UDP 随机垃圾报文已发出");
+                check(probeAlive(good), "UDP 垃圾报文之后，服务器仍正常");
+
+                // 半截的合法报文：长度对、内容被截断
+                byte[] full = utils.Translate.toBytes(
+                        new GameMessage(GameMessage.Command.JOIN, "幽灵", "").setRoom(roomId));
+                byte[] half = java.util.Arrays.copyOf(full, full.length / 2);
+                check(udpSendRaw(port, half), "UDP 半截报文已发出");
+                check(probeAlive(good), "UDP 半截报文之后，服务器仍正常");
+            }
+        } finally {
+            if (good != null) {
+                good.close();
+            }
+            server.stop();
+        }
+    }
+
+    /** 服务器是否还活着：清掉旧报文后让正常客户端请求一次状态，能收到就算活着 */
+    private static boolean probeAlive(TestClient good) throws InterruptedException {
+        // UDP 本身可能丢包，探针允许重发一次；这里验证的是“服务器还活着”，不是“链路不丢包”
+        for (int attempt = 0; attempt < 2; attempt++) {
+            while (good.queue.poll() != null) {
+                // 丢掉历史报文，避免“收到上一条 STATE”冒充这次探针成功
+            }
+            good.client.send(new GameMessage(GameMessage.Command.STATE_REQUEST, good.name, ""));
+            if (good.awaitCommand(GameMessage.Command.STATE, 3000) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** TCP：只写 4 字节的非法长度（不写负载），服务器应当立刻关闭这条连接 */
+    private static boolean tcpBadFrameClosesConnection(int port, int declaredLen) throws Exception {
+        try (java.net.Socket s = new java.net.Socket("localhost", port)) {
+            s.setSoTimeout(2000);
+            java.io.DataOutputStream out = new java.io.DataOutputStream(
+                    new java.io.BufferedOutputStream(s.getOutputStream()));
+            out.writeInt(declaredLen);
+            out.flush();
+            try {
+                return s.getInputStream().read() < 0;   // 服务器主动关闭 → 读到 EOF
+            } catch (java.io.IOException e) {
+                return true;                            // 被重置也算关闭
+            }
+        }
+    }
+
+    /** TCP：长度合法、负载不是序列化对象 → 反序列化失败，只断这一条连接 */
+    private static boolean tcpBadPayloadClosesConnection(int port) throws Exception {
+        byte[] junk = new byte[64];
+        new java.util.Random(20261227L).nextBytes(junk);
+        try (java.net.Socket s = new java.net.Socket("localhost", port)) {
+            s.setSoTimeout(2000);
+            java.io.DataOutputStream out = new java.io.DataOutputStream(
+                    new java.io.BufferedOutputStream(s.getOutputStream()));
+            out.writeInt(junk.length);
+            out.write(junk);
+            out.flush();
+            try {
+                return s.getInputStream().read() < 0;
+            } catch (java.io.IOException e) {
+                return true;
+            }
+        }
+    }
+
+    /** TCP：声明 100 字节只给 10 字节就断开 → 服务器读到 EOF 后清理，并且还能接新连接 */
+    private static boolean tcpHalfFrameThenClose(int port) throws Exception {
+        try (java.net.Socket s = new java.net.Socket("localhost", port)) {
+            java.io.DataOutputStream out = new java.io.DataOutputStream(
+                    new java.io.BufferedOutputStream(s.getOutputStream()));
+            out.writeInt(100);
+            out.write(new byte[10]);
+            out.flush();
+        }
+        Thread.sleep(200);
+        return tcpRawRoundTrip(port);
+    }
+
+    /** TCP：用原始 socket 发一帧合法报文，能按同样的分帧收到回包就说明收发正常 */
+    private static boolean tcpRawRoundTrip(int port) throws Exception {
+        try (java.net.Socket s = new java.net.Socket("localhost", port)) {
+            s.setSoTimeout(3000);
+            GameMessage msg = new GameMessage(GameMessage.Command.ROOM_LIST_REQUEST, "原始连接", "");
+            byte[] payload = utils.Translate.toBytes(msg);
+            java.io.DataOutputStream out = new java.io.DataOutputStream(
+                    new java.io.BufferedOutputStream(s.getOutputStream()));
+            out.writeInt(payload.length);
+            out.write(payload);
+            out.flush();
+
+            java.io.DataInputStream in = new java.io.DataInputStream(
+                    new java.io.BufferedInputStream(s.getInputStream()));
+            int len = in.readInt();
+            if (len <= 0) {
+                return false;
+            }
+            byte[] back = new byte[len];
+            in.readFully(back);
+            Object o = utils.Translate.fromBytes(back);
+            return o instanceof GameMessage && ((GameMessage) o).getCommand() == GameMessage.Command.ROOM_LIST;
+        }
+    }
+
+    /** UDP：直接往服务器端口丢一个数据报（超大、空、垃圾、半截都用这个） */
+    private static boolean udpSendRaw(int port, byte[] payload) throws Exception {
+        try (java.net.DatagramSocket raw = new java.net.DatagramSocket()) {
+            raw.send(new java.net.DatagramPacket(payload, payload.length,
+                    java.net.InetAddress.getByName("localhost"), port));
+            return true;
+        }
+    }
+
     // ==================== 入口 ==================== 
 
     public static void main(String[] args) throws Exception {
@@ -505,6 +674,7 @@ public class GameIntegrationTest {
             testLeaveWins();
             testBadPaths();
             testServerStopNotifiesClients();
+            testIllegalFrames();
             System.out.println("  " + p + " 小结：通过 " + passed + "  失败 " + failed);
             totalPassed += passed;
             totalFailed += failed;

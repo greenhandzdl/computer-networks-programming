@@ -4,6 +4,7 @@ import utils.Endpoint;
 import utils.GameMessage;
 import utils.ServerTransport;
 import utils.Translate;
+import utils.TransportLimits;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -26,7 +27,6 @@ import java.util.concurrent.Executors;
  */
 public class UdpServerTransport implements ServerTransport {
 
-    private static final int MAX_PACKET_SIZE = 8192;
     private static final int WORKER_THREADS = 8;
     /** 超过该时长没有任何报文的对端视为失联，广播时不再投递（避免向已关闭的端口狂发） */
     private static final long STALE_MS = 60000;
@@ -68,7 +68,7 @@ public class UdpServerTransport implements ServerTransport {
         log("INFO", "UDP 传输层已启动，监听端口 " + boundPort);
 
         try {
-            byte[] buf = new byte[MAX_PACKET_SIZE];
+            byte[] buf = new byte[TransportLimits.MAX_DATAGRAM_BYTES];
             while (running) {
                 DatagramPacket p = new DatagramPacket(buf, buf.length);
                 socket.receive(p);
@@ -133,7 +133,7 @@ public class UdpServerTransport implements ServerTransport {
         SocketAddress addr = ((UdpEndpoint) to).address;
         try {
             byte[] data = Translate.toBytes(msg);
-            if (data.length > MAX_PACKET_SIZE) {
+            if (!TransportLimits.fitsInDatagram(data.length)) {
                 log("ERROR", "报文过大（" + data.length + " 字节），已丢弃");
                 return;
             }

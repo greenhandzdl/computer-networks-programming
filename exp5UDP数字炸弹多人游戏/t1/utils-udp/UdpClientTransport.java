@@ -3,6 +3,7 @@ package utils.udp;
 import utils.ClientTransport;
 import utils.GameMessage;
 import utils.Translate;
+import utils.TransportLimits;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -34,7 +35,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class UdpClientTransport implements ClientTransport {
 
-    private static final int MAX_PACKET_SIZE = 8192;
     private static final long ACK_TIMEOUT_MS = 1200;
     private static final int MAX_ATTEMPTS = 6;
     public static final long DEFAULT_HEARTBEAT_MS = 15000;
@@ -94,7 +94,7 @@ public class UdpClientTransport implements ClientTransport {
     }
 
     private void receiveLoop() {
-        byte[] buf = new byte[MAX_PACKET_SIZE];
+        byte[] buf = new byte[TransportLimits.MAX_DATAGRAM_BYTES];
         while (!closed) {
             try {
                 DatagramPacket p = new DatagramPacket(buf, buf.length);
@@ -132,7 +132,7 @@ public class UdpClientTransport implements ClientTransport {
     public void send(GameMessage msg) {
         try {
             byte[] data = Translate.toBytes(msg);
-            if (data.length > MAX_PACKET_SIZE) {
+            if (!TransportLimits.fitsInDatagram(data.length)) {
                 System.err.println("报文过大（" + data.length + " 字节），已丢弃");
                 return;
             }
