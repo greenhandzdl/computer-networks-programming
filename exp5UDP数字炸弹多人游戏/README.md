@@ -253,6 +253,7 @@ Java 侧只保留 `decorate()`（动态主题：标题、状态胶囊、字体�
 
 界面效果见 `screenshots/`（离屏渲染生成；属本地产物，已在 .gitignore 忽略不入库，克隆仓库后可自行运行 GUI 查看）：
 
+![客户端-选择房间](screenshots/client_0_选择房间.png)
 ![客户端-对局中我的回合](screenshots/client_3_对局中我的回合.png)
 ![服务器-对局进行中](screenshots/server_1_对局进行中.png)
 
