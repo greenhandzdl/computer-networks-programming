@@ -43,6 +43,12 @@ public final class Texts {
         }
     }
 
+    /** 轮到你的横幅文案；范围取自当前规则，自定义规则时文案不会说谎 */
+    public static String bannerTurn(GameRules rules) {
+        GameRules r = rules == null ? GameRules.standard() : rules;
+        return "🎯 轮到你了！输入 " + r.minNumber + "–" + r.maxNumber + " 的数字";
+    }
+
     /** 入房成功提示（对局进行中不允许加入，因此只有这一种欢迎语） */
     public static String welcome(String name, GameRules rules) {
         GameRules r = rules == null ? GameRules.standard() : rules;

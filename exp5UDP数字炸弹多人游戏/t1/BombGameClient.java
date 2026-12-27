@@ -1,3 +1,4 @@
+import ui.ClientView;
 import ui.EventLogPane;
 import ui.GradientHeader;
 import ui.PlayerListPanel;
@@ -75,10 +76,15 @@ public class BombGameClient {
     private volatile GameSnapshot snapshot;
     private volatile Integer pendingGuessSeq; // 等待 ACK 的猜测序号
     private volatile boolean joining;         // 正在等待 JOIN_OK（防重复点击/重复加入）
+    private volatile boolean syncPending;     // 手动点了【同步】，等下一份 STATE 回来给个回执
     private int session;                      // 会话代号：关闭/新建连接时递增，用于丢弃迟到报文
     private String currentRoom;                // 当前所在房间号（不在房间里为 null）
     private RoomChooserDialog roomDialog;      // 房间选择对话框（大厅里显示）
-    private Timer joinWatchdog;
+    private ClientView view;                   // 界面刷新入口（decorate() 里建好）
+    /** 请求看门狗：发出“需要服务器回应”的请求后 3 秒没回音，就当连接有问题 */
+    private Timer watchdog;
+    private String lastHost;
+    private int lastPort;
 
     // STATE 是全量快照广播（每次有效猜测都会推给所有人）。若逐条排队到 EDT，
     // 多人连点就能把事件队列灌满、界面卡死；因此只保留最新一份待渲染快照，
@@ -153,6 +159,9 @@ public class BombGameClient {
         syncBtn.setEnabled(false);
         leaveBtn.setEnabled(false);
         guessField.setEnabled(false);
+
+        view = new ClientView(connPill, playerListPanel, rangeDisplay, logPane, statusBanner,
+                guessBtn, syncBtn, leaveBtn, guessField, DEFAULT_BANNER, configure.RULES);
     }
 
     /** 标签字体（颜色由 .form 的 <foreground> 定义） */
@@ -196,23 +205,25 @@ public class BombGameClient {
         String host = hostField.getText().trim();
         String portStr = portField.getText().trim();
         if (name.isEmpty() || host.isEmpty() || portStr.isEmpty()) {
-            JOptionPane.showMessageDialog(mainPanel, "请填写昵称、服务器地址与端口", "输入不完整", JOptionPane.WARNING_MESSAGE);
+            view.warn("输入不完整", "请填写昵称、服务器地址与端口。");
             return;
         }
         int port;
         try {
             port = Integer.parseInt(portStr);
         } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(mainPanel, "端口号必须是数字", "输入错误", JOptionPane.ERROR_MESSAGE);
+            view.error("输入错误", "端口号必须是数字（1–65535）。");
             return;
         }
         if (port < 1 || port > 65535) {
-            JOptionPane.showMessageDialog(mainPanel, "端口号必须在 1–65535 之间", "输入错误", JOptionPane.ERROR_MESSAGE);
+            view.error("输入错误", "端口号必须在 1–65535 之间。");
             return;
         }
 
         closeTransport();                       // 清理上一次连接残留（超时/异常后可能还有 socket）
         final int sid = ++session;
+        lastHost = host;
+        lastPort = port;
         try {
             transport = configure.newClientTransport(host, port);
             transport.setMyName(name);
@@ -221,30 +232,23 @@ public class BombGameClient {
         } catch (Exception ex) {
             closeTransport();
             transport = null;
-            connPill.setText("连接失败");
-            connPill.setColor(Theme.RED);
+            view.setConnection("连接失败", Theme.RED);
             logPane.error("连接 " + host + ":" + port + " 失败：" + ex.getMessage());
-            JOptionPane.showMessageDialog(mainPanel,
-                    "无法连接 " + configure.protocolName() + " 服务器 " + host + ":" + port + "\n\n"
-                            + ex.getMessage() + "\n\n请确认服务器已启动、地址与端口正确。",
-                    "连接失败", JOptionPane.ERROR_MESSAGE);
+            view.error("连接失败", "无法连接 " + configure.protocolName() + " 服务器 " + host + ":" + port
+                    + "\n\n" + ex.getMessage() + "\n\n请确认服务器已启动、地址与端口正确。");
             return;
         }
         // 先要房间列表：服务器支持多房间，具体进哪个房间由用户在对话框里选
         transport.send(new GameMessage(GameMessage.Command.ROOM_LIST_REQUEST, name, ""));
+        armWatchdog();                       // 3 秒没回音就当连不上（UDP 不会报错）
 
         joining = true;
         myName = name;
         joined = false; // 等待 JOIN_OK 确认
         joinBtn.setEnabled(false);
         joinBtn.setText("加入中…");
-        connPill.setText("连接中…");
-        connPill.setColor(Theme.AMBER);
+        view.setConnection("连接中…", Theme.AMBER);
         logPane.system("正在通过 " + configure.protocolName() + " 连接 " + host + ":" + port + " …");
-
-        joinWatchdog = new Timer(3000, e -> onJoinTimeout(sid, host, port));
-        joinWatchdog.setRepeats(false);
-        joinWatchdog.start();
 
         openRoomChooser();
     }
@@ -264,6 +268,7 @@ public class BombGameClient {
                         }
                         roomDialog.setBusy(true);
                         transport.send(new GameMessage(GameMessage.Command.ROOM_CREATE, myName, roomName));
+                        armWatchdog();
                     }
 
                     @Override
@@ -273,6 +278,7 @@ public class BombGameClient {
                         }
                         roomDialog.setBusy(true);
                         transport.send(new GameMessage(GameMessage.Command.JOIN, myName, "").setRoom(roomId));
+                        armWatchdog();
                     }
 
                     @Override
@@ -281,38 +287,55 @@ public class BombGameClient {
                             return;
                         }
                         transport.send(new GameMessage(GameMessage.Command.ROOM_LIST_REQUEST, myName, ""));
+                        armWatchdog();
                     }
 
                     @Override
                     public void onDisconnect() {
                         closeTransport();
                         resetToNotJoined();
-                        connPill.setText("未连接");
-                        connPill.setColor(Theme.GRAY);
+                        view.setConnection("未连接", Theme.GRAY);
                         logPane.system("已断开连接。");
                     }
                 });
+        roomDialog.setConnected(transport != null);
         roomDialog.setVisible(true);
+        roomDialog.toFront();            // 非模态窗口容易被主窗口压住，看起来像“没反应”
     }
 
     /**
-     * 加入超时。服务器没开 / 地址端口写错 / 被防火墙拦截时，UDP 不会报错，
-     * 只能靠超时判定；此时必须把界面恢复到“未加入”，否则按钮会永久卡在“加入中…”。
+     * 请求看门狗：服务器没开 / 地址端口写错 / 被防火墙拦截时，UDP 不会报错，只能靠超时判定。
+     * 任何“要服务器回应”的请求（房间列表、建房、加入）之后都 arm 一次：
+     * 3 秒没回音就回到“未加入”并把检查清单说清楚——
+     * 否则界面会停在“连接中…”，用户点【刷新】也不会有任何反应。
      */
-    private void onJoinTimeout(int sid, String host, int port) {
-        if (sid != session || joined) return;   // 已成功加入，或已切换到别的会话
+    private void armWatchdog() {
+        cancelWatchdog();
+        final int sid = session;
+        watchdog = new Timer(3000, e -> onWatchdogTimeout(sid));
+        watchdog.setRepeats(false);
+        watchdog.start();
+    }
+
+    private void cancelWatchdog() {
+        if (watchdog != null) {
+            watchdog.stop();
+            watchdog = null;
+        }
+    }
+
+    private void onWatchdogTimeout(int sid) {
+        if (sid != session || joined || transport == null) return;   // 已加入 / 已换会话：忽略
         closeTransport();
         resetToNotJoined();
-        connPill.setText("连接失败");
-        connPill.setColor(Theme.RED);
-        logPane.error("连接超时：" + host + ":" + port + " 在 3 秒内无响应。");
-        JOptionPane.showMessageDialog(mainPanel,
-                "连接 " + host + ":" + port + " 超时。\n\n请检查：\n"
-                        + "① 服务器是否已启动（服务器窗口左上角应显示“运行中 · 端口 ”）\n"
-                        + "② 服务器地址与端口是否填写正确\n"
-                        + "③ 防火墙是否拦截了 UDP 报文\n\n"
-                        + "确认后可直接再次点击【加入游戏】重试。",
-                "连接失败", JOptionPane.WARNING_MESSAGE);
+        view.setConnection("连接失败", Theme.RED);
+        logPane.error("连接超时：" + lastHost + ":" + lastPort + " 在 3 秒内无响应。");
+        view.warn("连不上服务器", "在 " + lastHost + ":" + lastPort + " 等了 3 秒没有回应。\n\n"
+                + "请检查：\n"
+                + "① 服务器是否已启动（服务器窗口左上角显示“运行中 · 端口 ”）\n"
+                + "② 服务器地址与端口是否填写正确\n"
+                + "③ 防火墙是否拦截了该端口的报文\n\n"
+                + "改好后直接再点【加入游戏】。");
     }
 
     private void doGuess() {
@@ -346,8 +369,9 @@ public class BombGameClient {
 
     private void doSync() {
         if (transport == null || !joined) return;
+        syncPending = true;                       // 下一份 STATE 回来时给个明确回执
         transport.send(new GameMessage(GameMessage.Command.STATE_REQUEST, myName, ""));
-        logPane.system("已发送状态同步请求");
+        logPane.system("正在向服务器请求最新状态…");
     }
 
     /**
@@ -359,8 +383,7 @@ public class BombGameClient {
             transport.send(new GameMessage(GameMessage.Command.LEAVE, myName, ""));
         }
         resetToNotJoined();
-        connPill.setText("已连接 · 大厅");
-        connPill.setColor(Theme.AMBER);
+        view.setConnection("已连接 · 大厅", Theme.AMBER);
         logPane.system("已离开房间，回到大厅。");
         openRoomChooser();
     }
@@ -380,14 +403,14 @@ public class BombGameClient {
     private void closeTransport() {
         session++;                        // 使旧会话的迟到报文失效
         myName = null;                    // 连接断了，昵称也就失效了（离开房间时不清，还能直接再选）
+        if (roomDialog != null) {
+            roomDialog.setConnected(false);   // 对话框里的动作立刻置灰，而不是点了没反应
+        }
         if (transport != null) {
             transport.close();
             transport = null;
         }
-        if (joinWatchdog != null) {
-            joinWatchdog.stop();
-            joinWatchdog = null;
-        }
+        cancelWatchdog();
     }
 
     private void resetToNotJoined() {
@@ -397,17 +420,10 @@ public class BombGameClient {
         snapshot = null;
         pendingSnapshot.set(null);   // 丢弃待渲染的旧快照，避免旧局画面回闪
         pendingGuessSeq = null;
+        syncPending = false;
         joinBtn.setEnabled(true);
         joinBtn.setText("加入游戏");
-        syncBtn.setEnabled(false);
-        leaveBtn.setEnabled(false);
-        guessField.setEnabled(false);
-        guessBtn.setEnabled(false);
-        playerListPanel.setMyName(null);
-        playerListPanel.updateSnapshot(null);
-        rangeDisplay.setSnapshot(null);
-        statusBanner.setText(DEFAULT_BANNER);
-        statusBanner.setForeground(Theme.TEXT_DIM);
+        view.resetToIdle();
         // 连接已经没了：房间列表也就没有意义了（只是离开房间时连接还在，对话框要留着）
         if (transport == null && roomDialog != null) {
             roomDialog.dispose();
@@ -451,6 +467,7 @@ public class BombGameClient {
         }
         switch (msg.getCommand()) {
             case ROOM_LIST:
+                cancelWatchdog();          // 列表回来了，说明连接是通的
                 if (roomDialog != null && roomDialog.isDisplayable()) {
                     roomDialog.setBusy(false);
                     roomDialog.setRooms(msg.getRooms());
@@ -468,7 +485,7 @@ public class BombGameClient {
                 }
                 break;
             case JOIN_OK:
-                if (joinWatchdog != null) joinWatchdog.stop();
+                cancelWatchdog();
                 currentRoom = msg.getRoom();
                 if (roomDialog != null) {
                     roomDialog.dispose();
@@ -477,17 +494,19 @@ public class BombGameClient {
                 joined = true;
                 joining = false;
                 joinBtn.setText("已加入 ✓");
-                connPill.setText("已加入");
-                connPill.setColor(Theme.GREEN);
+                view.setConnection("已加入", Theme.GREEN);
                 // 文案由服务器按当前规则生成（自定义范围时不会再说 1–1000），这里原样显示
                 String welcome = msg.getContent();
                 logPane.join(welcome == null || welcome.isEmpty() ? "欢迎加入数字炸弹！" : welcome);
-                syncBtn.setEnabled(true);
-                leaveBtn.setEnabled(true);
-                guessField.setEnabled(true);
+                if (msg.getSnapshot() != null) {
+                    snapshot = msg.getSnapshot();      // JOIN_OK 自带一份快照，不必再等 STATE
+                    view.showSnapshot(snapshot, myName);
+                }
+                view.setInRoom(true);
+                refreshGuessControls();
                 break;
             case JOIN_FAIL:
-                if (joinWatchdog != null) joinWatchdog.stop();
+                cancelWatchdog();
                 logPane.error("加入失败：" + msg.getContent());
                 if (roomDialog != null && roomDialog.isDisplayable()) {
                     // 还在选房间：只是这个房间进不去，连接保持，让用户改选
@@ -496,9 +515,8 @@ public class BombGameClient {
                 } else {
                     closeTransport();
                     resetToNotJoined();
-                    connPill.setText("加入失败");
-                    connPill.setColor(Theme.RED);
-                    JOptionPane.showMessageDialog(mainPanel, msg.getContent(), "加入失败", JOptionPane.ERROR_MESSAGE);
+                    view.setConnection("加入失败", Theme.RED);
+                    view.error("加入失败", msg.getContent());
                 }
                 break;
             case STATE:
@@ -506,6 +524,12 @@ public class BombGameClient {
                 if (msg.getSnapshot() != null) {
                     snapshot = msg.getSnapshot();
                     refreshFromSnapshot();
+                    if (syncPending) {
+                        // 手动同步的回执：不然点了【同步】像是没反应
+                        syncPending = false;
+                        logPane.system("已同步到最新状态（第 " + snapshot.getRoundNumber() + " 局 · "
+                                + snapshot.getPhase() + "）");
+                    }
                 }
                 break;
             case GAME_OVER:
@@ -548,8 +572,7 @@ public class BombGameClient {
         if (!joined && transport == null) return;   // 已经恢复过，忽略重复通知
         closeTransport();
         resetToNotJoined();
-        connPill.setText("已断开");
-        connPill.setColor(Theme.RED);
+        view.setConnection("已断开", Theme.RED);
         logPane.error(reason == null || reason.isEmpty() ? "服务器已停止。" : reason);
     }
 
@@ -583,42 +606,7 @@ public class BombGameClient {
     private void refreshFromSnapshot() {
         GameSnapshot s = snapshot;
         if (s == null) return;
-        playerListPanel.setMyName(myName);
-        playerListPanel.setHeader("玩家列表 · " + s.getPlayers().size() + " 人");
-        playerListPanel.updateSnapshot(s);
-        rangeDisplay.setSnapshot(s);
-
-        GameSnapshot.PlayerView me = s.findPlayer(myName);
-        Color color;
-        String text;
-        switch (s.getPhase()) {
-            case LOBBY:
-                color = Theme.AMBER;
-                text = "⏳ 等待服务器开始新一局…（已加入 " + s.getPlayers().size() + " 人，至少 2 人）";
-                break;
-            case PLAYING:
-                if (me == null || !me.isAlive()) {
-                    color = Theme.RED;
-                    text = "💀 你已被淘汰，观战中…";
-                } else if (myName != null && myName.equals(s.getCurrentPlayer())) {
-                    color = Theme.GREEN;
-                    text = "🎯 轮到你了！输入 1–1000 的数字";
-                } else {
-                    color = Theme.TEXT_DIM;
-                    text = "⏳ 等待 " + s.getCurrentPlayer() + " 猜测…";
-                }
-                break;
-            default: // OVER
-                color = Theme.GOLD;
-                if (myName != null && myName.equals(s.getWinner())) {
-                    text = "🏆 你是本局赢家！等待服务器开始新一局…";
-                } else {
-                    text = "本局结束 · 赢家：" + (s.getWinner() == null ? "无" : s.getWinner()) + " · 炸弹：" + s.getBomb();
-                }
-                break;
-        }
-        statusBanner.setText(text);
-        statusBanner.setForeground(color);
+        view.showSnapshot(s, myName);   // 玩家列表 / 范围显示器 / 横幅文案都在 ClientView 里
         refreshGuessControls();
     }
 
