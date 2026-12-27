@@ -112,10 +112,18 @@ public final class ClientView {
 
     // ==================== 文案 ====================
 
+    /**
+     * 横幅文案：开局由服务器自动进行（人数够了倒计时开局、本局结束自动续下一局），
+     * 所以这里只报“还差什么/几秒后开始”，不再出现需要人点按钮的措辞。
+     */
     private static String bannerText(GameSnapshot s, String myName, GameRules rules) {
+        Integer startsIn = s.getStartsInSeconds();
         switch (s.getPhase()) {
             case LOBBY:
-                return "⏳ 等待服务器开始新一局…（已加入 " + s.getPlayers().size() + " 人，至少 2 人）";
+                if (startsIn != null) {
+                    return "⏳ " + startsIn + " 秒后自动开始…（已加入 " + s.getPlayers().size() + " 人）";
+                }
+                return "⏳ 等待玩家加入…（已加入 " + s.getPlayers().size() + " 人，至少 2 人）";
             case PLAYING:
                 GameSnapshot.PlayerView me = s.findPlayer(myName);
                 if (me == null || !me.isAlive()) {
@@ -126,11 +134,12 @@ public final class ClientView {
                 }
                 return "⏳ 等待 " + s.getCurrentPlayer() + " 猜测…";
             default: // OVER
+                String next = startsIn != null ? " · " + startsIn + " 秒后自动开始下一局" : " · 即将开始下一局…";
                 if (myName != null && myName.equals(s.getWinner())) {
-                    return "🏆 你是本局赢家！等待服务器开始新一局…";
+                    return "🏆 你是本局赢家！" + next;
                 }
                 return "本局结束 · 赢家：" + (s.getWinner() == null ? "无" : s.getWinner())
-                        + " · 炸弹：" + s.getBomb();
+                        + " · 炸弹：" + s.getBomb() + next;
         }
     }
 

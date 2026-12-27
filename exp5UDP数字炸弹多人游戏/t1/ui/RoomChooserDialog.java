@@ -3,6 +3,8 @@ package ui;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.util.List;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -11,16 +13,16 @@ import utils.protocol.RoomInfo;
 /**
  * 房间选择对话框：连上服务器后先看到“有哪些房间”，再决定新建还是加入。
  *
- * 交互刻意做扁，一屏之内只有三件事：
- *   - 上面一行：给自己的房间起个名 → 【新建房间】（最常见的第一个动作放最上面）；
- *   - 中间：房间列表，双击即加入；
- *   - 下面一行：【加入选中房间】【刷新】【断开连接】。
+ * 只有两件事：
+ *   - 上面一行：给房间起名 → 【新建房间】（房间名里按回车等效）；
+ *   - 中间：房间列表，双击即加入；下面 【加入选中房间】【断开连接】。
  *
- * 列表每 2 秒自动刷新，所以【刷新】只是“想立刻看到”时才需要点。
- * 连接断了就把三个动作全部置灰并在状态行写清原因——而不是点了没反应。
+ * 列表每 2 秒自动刷新（服务器端有人建房/解散会立刻推新列表，这里只是兜底丢包）；
+ * 关闭窗口（红叉或断开）都会触发 {@link Callback#onClosed()}，客户端据此丢弃引用，
+ * 下次点【加入游戏】能重新打开一个全新的对话框——不会出现“窗口藏起来了却再也点不出来”。
  *
  * 本对话框只负责“收集用户意图”，网络动作全部通过 {@link Callback} 交回 BombGameClient，
- * 网络状态机仍然只有一份。
+ * 网络状态机只有 ClientSession 一份。
  */
 public class RoomChooserDialog extends JDialog {
 
@@ -30,9 +32,13 @@ public class RoomChooserDialog extends JDialog {
 
         void onJoinRoom(String roomId);
 
+        /** 自动刷新定时器到点（2 秒一次） */
         void onRefreshRooms();
 
         void onDisconnect();
+
+        /** 对话框已关闭（红叉或 dispose），客户端应丢弃引用 */
+        void onClosed();
     }
 
     /** 自动刷新间隔：房间列表变化不频繁，2 秒足够 */
@@ -45,23 +51,28 @@ public class RoomChooserDialog extends JDialog {
     private final JLabel statusLabel = new JLabel("正在获取房间列表…");
     private final JButton joinBtn = new JButton("加入选中房间");
     private final JButton createBtn = new JButton("新建房间");
-    private final JButton refreshBtn = new JButton("刷新");
     private final JButton disconnectBtn = new JButton("断开连接");
     private final Timer autoRefresh;
 
-    private boolean connected = true;
     private boolean busy;
 
     public RoomChooserDialog(Window owner, Callback callback) {
         super(owner, "选择房间", ModalityType.MODELESS);
         this.callback = callback;
+        // 点红叉 = 销毁窗口，真正释放原生资源；只 hide 的话 isDisplayable() 仍为 true，
+        // 客户端会误以为窗口还在，再点【加入游戏】时对隐藏窗口 toFront 没有任何效果。
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         buildUi();
         this.autoRefresh = new Timer(AUTO_REFRESH_MS, e -> {
-            if (connected && !busy) {
+            if (!busy) {
                 callback.onRefreshRooms();
             }
         });
         autoRefresh.start();
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) { callback.onClosed(); }
+        });
         pack();
         setMinimumSize(new Dimension(520, 420));
         setLocationRelativeTo(owner);
@@ -95,7 +106,7 @@ public class RoomChooserDialog extends JDialog {
         list.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2 && canJoinSelected()) {
+                if (e.getClickCount() == 2 && !busy && canJoinSelected()) {
                     callback.onJoinRoom(selectedId());
                 }
             }
@@ -118,11 +129,10 @@ public class RoomChooserDialog extends JDialog {
         createRow.add(nameField, BorderLayout.CENTER);
         createRow.add(createBtn, BorderLayout.EAST);
 
-        // 第二行：加入选中 / 刷新 / 断开
+        // 第二行：加入选中 / 断开
         JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         actionRow.setOpaque(false);
         actionRow.add(joinBtn);
-        actionRow.add(refreshBtn);
         actionRow.add(disconnectBtn);
 
         JPanel rows = new JPanel(new GridLayout(2, 1, 0, 6));
@@ -140,20 +150,16 @@ public class RoomChooserDialog extends JDialog {
         root.add(south, BorderLayout.SOUTH);
 
         createBtn.addActionListener(e -> {
-            String name = nameField.getText() == null ? "" : nameField.getText().trim();
-            if (connected) {
-                callback.onCreateRoom(name.isEmpty() ? "我的房间" : name);
+            if (busy) {
+                return;
             }
+            String name = nameField.getText() == null ? "" : nameField.getText().trim();
+            callback.onCreateRoom(name.isEmpty() ? "我的房间" : name);
         });
         nameField.addActionListener(e -> createBtn.doClick());   // 房间名里按回车 = 新建
         joinBtn.addActionListener(e -> {
-            if (connected && canJoinSelected()) {
+            if (!busy && canJoinSelected()) {
                 callback.onJoinRoom(selectedId());
-            }
-        });
-        refreshBtn.addActionListener(e -> {
-            if (connected) {
-                callback.onRefreshRooms();
             }
         });
         disconnectBtn.addActionListener(e -> callback.onDisconnect());
@@ -162,7 +168,7 @@ public class RoomChooserDialog extends JDialog {
         refreshButtons();
     }
 
-    // ==================== 外部更新 ====================
+    // ==================== 外部更新（只在 EDT 调用） ====================
 
     /** 服务器推来新的房间列表（保持当前选中项） */
     public void setRooms(List<RoomInfo> rooms) {
@@ -194,7 +200,7 @@ public class RoomChooserDialog extends JDialog {
         statusLabel.setForeground(error ? Theme.RED : Theme.TEXT_DIM);
     }
 
-    /** 请求发出后按钮置灰，避免重复点；失败时用 setStatus 说明原因 */
+    /** 请求发出后按钮置灰，避免重复点；收到回应后用 setBusy(false) 恢复 */
     public void setBusy(boolean busy) {
         this.busy = busy;
         if (busy) {
@@ -203,22 +209,10 @@ public class RoomChooserDialog extends JDialog {
         refreshButtons();
     }
 
-    /** 连接断了：把三个动作全部置灰并说明原因，而不是点了没反应 */
-    public void setConnected(boolean connected) {
-        this.connected = connected;
-        if (!connected) {
-            autoRefresh.stop();
-            setStatus("连接已断开：关掉这个窗口，回到主界面重新填写服务器地址", true);
-        }
-        refreshButtons();
-    }
-
     private void refreshButtons() {
-        boolean canAct = connected && !busy;
+        boolean canAct = !busy;
         createBtn.setEnabled(canAct);
-        refreshBtn.setEnabled(canAct);
         nameField.setEnabled(canAct);
-        disconnectBtn.setEnabled(connected);
         joinBtn.setEnabled(canAct && canJoinSelected());
     }
 

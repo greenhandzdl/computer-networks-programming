@@ -256,8 +256,8 @@
                   </grid>
                 </constraints>
                 <properties>
-                  <style value="DANGER"/>
-                  <text value="退出"/>
+                  <style value="GHOST"/>
+                  <text value="离开房间"/>
                 </properties>
               </component>
             </children>

@@ -26,7 +26,7 @@ import utils.protocol.RoomInfo;
  *   .form 是唯一的布局定义（IDEA 预览即最终效果）；Java 侧只做主题与事件装配。
  *
  * ■ 职责：包装 BombGameServer（核心无网络界面），实现其 Listener 接口，
- *   把服务器日志与状态快照实时呈现在界面上；提供【开始新一局】【停止/启动服务器】控制。
+ *   把服务器日志与状态快照实时呈现在界面上；只提供【停止/启动服务器】控制：对局流程全自动（人数够了倒计时开局、本局结束自动开下一局）。
  *   启动时自动在端口字段指定的端口（默认 9900）启动服务器。
  */
 public class BombGameServerGUI implements BombGameServer.Listener {
@@ -44,7 +44,6 @@ public class BombGameServerGUI implements BombGameServer.Listener {
     private JPanel controlPanel;
     private JLabel portLabel;
     private JTextField portField;
-    private RoundedButton startBtn;
     private RoundedButton stopBtn;
     private JLabel hintLabel;
 
@@ -106,8 +105,6 @@ public class BombGameServerGUI implements BombGameServer.Listener {
         portField.setFont(Theme.font(Font.BOLD, 14));
         portField.setPreferredSize(new Dimension(80, 36));
 
-        startBtn.setPreferredSize(new Dimension(130, 40));
-        startBtn.setEnabled(false);
         stopBtn.setPreferredSize(new Dimension(130, 40));
 
         hintLabel.setOpaque(false);
@@ -117,20 +114,11 @@ public class BombGameServerGUI implements BombGameServer.Listener {
     // ==================== 事件装配 ====================
 
     private void wire() {
-        startBtn.addActionListener(e -> doStartNewGame());
         stopBtn.addActionListener(e -> doToggleServer());
     }
 
     // ==================== 业务动作（EDT） ====================
 
-    private void doStartNewGame() {
-        BombGameServer s = server;
-        if (s == null || !s.isRunning()) {
-            JOptionPane.showMessageDialog(mainPanel, "服务器尚未启动", "提示", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        s.startNewGame(); // 引擎广播状态，界面经 onSnapshot 自动刷新
-    }
 
     private void doToggleServer() {
         BombGameServer s = server;
@@ -198,7 +186,6 @@ public class BombGameServerGUI implements BombGameServer.Listener {
         serverPill.setColor(Theme.GRAY);
         portField.setEnabled(true);
         stopBtn.setText("启动服务器");
-        startBtn.setEnabled(false);
         roomSnapshots.clear();
         roomList = new ArrayList<>();
         playerListPanel.updateSnapshot(null);
@@ -315,7 +302,6 @@ public class BombGameServerGUI implements BombGameServer.Listener {
         }
 
         // 【开始新一局】= 让所有人数够的房间立刻开局（不等自动倒计时）
-        startBtn.setEnabled(running && !rooms.isEmpty());
 
         if (running && srv != null) {
             serverPill.setText("运行中 · 端口 " + srv.getBoundPort());
