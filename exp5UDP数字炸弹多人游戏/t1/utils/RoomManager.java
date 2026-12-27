@@ -110,7 +110,7 @@ public class RoomManager implements ServerTransport.Listener, GameRoom.Host {
             return;
         }
         try {
-            String name = normalize(msg.getSender());
+            String name = Names.normalize(msg.getSender());
             switch (msg.getCommand()) {
                 case ROOM_LIST_REQUEST:
                     registerLobby(from);
@@ -177,7 +177,7 @@ public class RoomManager implements ServerTransport.Listener, GameRoom.Host {
     }
 
     private void handleJoin(GameMessage msg, String name, Endpoint from) {
-        String roomId = normalize(msg.getRoom());
+        String roomId = Names.normalize(msg.getRoom());
         if (name.isEmpty()) {
             sendJoinFail(from, roomId, "昵称不能为空");
             return;
@@ -487,10 +487,6 @@ public class RoomManager implements ServerTransport.Listener, GameRoom.Host {
         m.setReceiver(toUser);
         m.setAckOk(ok);
         return m;
-    }
-
-    private static String normalize(String s) {
-        return s == null ? "" : s.trim();
     }
 
     private void log(String level, String text) {

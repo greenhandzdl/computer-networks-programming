@@ -1,14 +1,8 @@
 package utils;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Date;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 一个房间：玩家名单、对局引擎、房间内的广播与掉线清理。
@@ -32,8 +26,6 @@ public class GameRoom {
         void onLog(String level, String text);
     }
 
-    private static final int RECENT_SEQ_LIMIT = 128;
-
     private final String id;
     private final String name;
     private final ServerTransport transport;
@@ -42,15 +34,12 @@ public class GameRoom {
     private final long autoStartDelayMs;
     private GameRules rules;
 
-    /** 玩家名 → 对端（UDP 是地址，TCP 是连接） */
-    private final Map<String, Endpoint> endpoints = new ConcurrentHashMap<>();
     /**
-     * 每玩家最近执行过的猜测序号（去重：客户端未收到 ACK 会重发同一个 seq）。
-     * 用有界集合而不是“最近序号水位线”：水位线会被一条伪造的超大 seq 永久污染。
+     * 会话表：谁在线、谁是房主、谁刚猜过什么。
+     * 成员增删、心跳巡检、报文去重都由 {@link RoomMembers} 负责，
+     * GameRoom 只管对局流程（猜测、回合、广播、生命周期）。
      */
-    private final Map<String, Set<Integer>> recentSeqs = new ConcurrentHashMap<>();
-    /** 每玩家最近活跃时间（心跳） */
-    private final Map<String, Long> lastSeen = new ConcurrentHashMap<>();
+    private final RoomMembers members = new RoomMembers();
 
     private volatile boolean running;
     private volatile boolean gameOverSent;
@@ -161,7 +150,7 @@ public class GameRoom {
 
     public void onPacket(GameMessage msg, Endpoint from) {
         try {
-            touch(normalizeName(msg.getSender()));
+            members.touch(Names.normalize(msg.getSender()), System.currentTimeMillis());
             // 加入/退出由 RoomManager 统一处理（它还要维护“谁在哪个房间”的路由表），
             // 这里只处理“房间内部”的报文。
             switch (msg.getCommand()) {
@@ -184,7 +173,7 @@ public class GameRoom {
      *   3) 同一昵称换了端点（断线重连）时，新端点顶替旧端点。
      */
     public synchronized boolean join(String rawName, Endpoint from, StringBuilder reason) {
-        String name = normalizeName(rawName);
+        String name = Names.normalize(rawName);
         if (engine.getPhase() == GameSnapshot.Phase.PLAYING) {
             reason.append("房间 " + id + " 正在进行第 " + engine.getRoundNumber() + " 局，不能中途加入");
             return false;
@@ -194,9 +183,7 @@ public class GameRoom {
             reason.append(Texts.joinRejected(r, rules));
             return false;
         }
-        endpoints.put(name, from);
-        recentSeqs.remove(name);
-        lastSeen.put(name, System.currentTimeMillis());
+        members.bind(name, from, System.currentTimeMillis());
         log("INFO", "玩家加入 " + id + "：" + name + "（房间 " + engine.getPlayerCount() + " 人）");
 
         GameMessage ok = new GameMessage(GameMessage.Command.JOIN_OK, "server", Texts.welcome(name, rules));
@@ -213,19 +200,15 @@ public class GameRoom {
      * 房间里的广播要发给新端点，否则他只能收到针对自己的单播 ACK、收不到任何广播。
      */
     public synchronized void rebind(String rawName, Endpoint from) {
-        String name = normalizeName(rawName);
-        if (endpoints.containsKey(name)) {
-            endpoints.put(name, from);
-            lastSeen.put(name, System.currentTimeMillis());
-        }
+        String name = Names.normalize(rawName);
+        // rebind 只认已在册玩家：陌生人不能借别人的名字把自己的对端换进来
+        members.rebind(name, from, System.currentTimeMillis());
     }
 
     /** 玩家离开（主动退出或被踢）：返回是否真的移除了 */
     public synchronized boolean leaveInternal(String name) {
         boolean removed = engine.leave(name);
-        endpoints.remove(name);
-        recentSeqs.remove(name);
-        lastSeen.remove(name);
+        members.remove(name);
         if (removed) {
             log("INFO", "玩家退出 " + id + "：" + name + "（房间 " + engine.getPlayerCount() + " 人）");
             afterStateChange();
@@ -236,12 +219,13 @@ public class GameRoom {
     // ==================== 猜测 ====================
 
     private synchronized void handleGuess(GameMessage msg, Endpoint from) {
-        String name = normalizeName(msg.getSender());
+        String name = Names.normalize(msg.getSender());
         int seq = msg.getSeq();
 
         // 重发/重复报文去重：见过同一个 seq 就只补发 ACK，不重复执行。
-        Set<Integer> handled = recentSeqs.get(name);
-        if (handled != null && handled.contains(seq)) {
+        // 重发/重复报文去重：这个 seq 已经成功执行过就只补发 ACK，不再执行一遍。
+        // 注意只能查"已执行"的序号：被拒绝的猜测不占号，否则重发的报文会拿到假成功。
+        if (members.seen(name, seq)) {
             transport.send(ack(name, seq, true, "重复请求，已确认", msg.getNumber()), from);
             return;
         }
@@ -252,8 +236,7 @@ public class GameRoom {
                     Texts.guessError(out.getError(), engine.snapshot(), rules), msg.getNumber()), from);
             return;
         }
-        rememberSeq(name, seq);
-
+        members.record(name, seq);   // 只有真的执行了才占号（见 RoomMembers.record 的说明）
         transport.send(ack(name, seq, true, Texts.verdict(out.getVerdict()), msg.getNumber()), from);
 
         GameMessage result = new GameMessage(GameMessage.Command.RESULT, name, Texts.verdict(out.getVerdict()));
@@ -269,17 +252,6 @@ public class GameRoom {
             log("WARN", "💥 " + name + " 命中炸弹，被淘汰！剩余 " + engine.getAliveCount() + " 人");
         }
         afterStateChange();
-    }
-
-    /** 记录已执行的序号，只保留最近 RECENT_SEQ_LIMIT 个（避免无限增长） */
-    private void rememberSeq(String name, int seq) {
-        Set<Integer> handled = recentSeqs.computeIfAbsent(name, k -> new java.util.LinkedHashSet<>());
-        handled.add(seq);
-        while (handled.size() > RECENT_SEQ_LIMIT) {
-            Iterator<Integer> it = handled.iterator();
-            it.next();
-            it.remove();
-        }
     }
 
     // ==================== 开局 ====================
@@ -387,21 +359,11 @@ public class GameRoom {
      * 被踢的玩家若正轮到出手，engine.leave 会把回合交给下一位。
      */
     private void janitorTick(long now) {
-        List<String> gone = new ArrayList<>();
-        for (Map.Entry<String, Endpoint> e : endpoints.entrySet()) {
-            Endpoint ep = e.getValue();
-            boolean dead = ep != null && !ep.isAlive();
-            boolean silent = now - lastSeen.getOrDefault(e.getKey(), now) > userTimeoutMs;
-            if (dead || silent) {
-                gone.add(e.getKey());
-            }
-        }
+        List<String> gone = members.sweep(now, userTimeoutMs);
         for (String name : gone) {
             boolean playing = engine.getPhase() == GameSnapshot.Phase.PLAYING;
             engine.leave(name);
-            endpoints.remove(name);
-            recentSeqs.remove(name);
-            lastSeen.remove(name);
+            members.remove(name);
             log("WARN", "玩家掉线 " + id + "：" + name + (playing ? "，判负离场，回合交给下一位" : ""));
         }
         if (!gone.isEmpty()) {
@@ -470,7 +432,7 @@ public class GameRoom {
 
     /** 只发给本房间的某个成员 */
     public void sendTo(String name, GameMessage msg) {
-        Endpoint ep = endpoints.get(normalizeName(name));
+        Endpoint ep = members.endpointOf(Names.normalize(name));
         if (ep != null) {
             msg.setRoom(id);
             transport.send(msg, ep);
@@ -480,33 +442,19 @@ public class GameRoom {
     /** 只发给本房间的成员（多房间之后不能再“全服广播”） */
     private void broadcastToMembers(GameMessage msg) {
         msg.setRoom(id);
-        for (Endpoint ep : endpoints.values()) {
+        for (Endpoint ep : members.endpoints()) {
             transport.send(msg, ep);
         }
     }
 
     // ==================== 工具 ====================
 
-    private static String normalizeName(String raw) {
-        return raw == null ? "" : raw.trim();
-    }
-
-    private void touch(String sender) {
-        if (sender != null && endpoints.containsKey(sender)) {
-            lastSeen.put(sender, System.currentTimeMillis());
-        }
-    }
-
     private void log(String level, String text) {
         Host h = host;
         if (h != null) {
             h.onLog(level, "[" + id + "] " + text);
         } else {
-            System.out.println("[" + level + "] " + timeString() + " " + text);
+            System.out.println("[" + level + "] " + text);
         }
-    }
-
-    private static String timeString() {
-        return new SimpleDateFormat("HH:mm:ss").format(new Date());
     }
 }
