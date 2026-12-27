@@ -1,9 +1,5 @@
 package utils.tcp;
 
-import utils.ClientTransport;
-import utils.GameMessage;
-import utils.TransportLimits;
-
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
@@ -18,6 +14,9 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import utils.net.ClientTransport;
+import utils.net.TransportLimits;
+import utils.protocol.GameMessage;
 
 /**
  * TCP 版客户端传输层：一条到服务器的长连接，报文按 4 字节大端长度前缀分帧。

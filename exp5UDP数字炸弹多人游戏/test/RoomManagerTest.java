@@ -1,18 +1,17 @@
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
-import utils.GameMessage;
-import utils.GameRules;
-import utils.GameSnapshot;
-import utils.RoomInfo;
-import utils.RoomManager;
-
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import utils.game.GameRules;
+import utils.protocol.GameMessage;
+import utils.protocol.GameSnapshot;
+import utils.protocol.RoomInfo;
+import utils.room.GameRoom;
+import utils.room.RoomManager;
 
 /**
  * 房间管理器（RoomManager）：多房间的路由与生命周期。
@@ -371,7 +370,7 @@ class RoomManagerTest {
         t.deliver(join("丁", r2), new FakeEndpoint("丁"));
         assertTrue(m.startAll() > 0);
         String cur = null;
-        for (utils.GameRoom room : m.rooms()) {
+        for (utils.room.GameRoom room : m.rooms()) {
             if (room.getId().equals(r1)) {
                 cur = room.getEngine().getCurrentPlayer();
             }

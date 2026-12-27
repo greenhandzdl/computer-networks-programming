@@ -1,5 +1,7 @@
-package utils;
+package utils.game;
 
+
+import utils.protocol.GameSnapshot;
 /**
  * 面向用户的文案集中处。
  *

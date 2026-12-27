@@ -1,5 +1,8 @@
-package utils;
+package utils.net;
 
+
+import utils.protocol.GameMessage;
+import utils.room.GameRoom;
 /**
  * 服务器传输层接口：负责收发报文与维护对端，不含任何游戏规则。
  *
@@ -8,7 +11,7 @@ package utils;
  *   utils.tcp.TcpServerTransport —— ServerSocket + 每连接一个读线程，长度前缀分帧
  * 由 configure.PROTOCOL 选择。
  *
- * 游戏逻辑（utils.GameRoom）只通过本接口与外界交互，因此换传输不影响规则。
+ * 游戏逻辑（utils.room.GameRoom）只通过本接口与外界交互，因此换传输不影响规则。
  */
 public interface ServerTransport {
 

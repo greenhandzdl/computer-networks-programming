@@ -1,13 +1,12 @@
-import utils.Endpoint;
-import utils.GameMessage;
-import utils.GameRoom;
-import utils.GameSnapshot;
-import utils.ServerTransport;
-
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import utils.net.Endpoint;
+import utils.net.ServerTransport;
+import utils.protocol.GameMessage;
+import utils.protocol.GameSnapshot;
+import utils.room.GameRoom;
 
 /**
  * 测试共用的假传输层与假对端：不碰 socket，只记录“谁收到了什么”，并支持手动投递。

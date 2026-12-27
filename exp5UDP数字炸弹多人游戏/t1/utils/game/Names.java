@@ -1,5 +1,8 @@
-package utils;
+package utils.game;
 
+
+import utils.room.GameRoom;
+import utils.room.RoomManager;
 /**
  * 服务端文本规范化：玩家名、房间号统一按 trim 后的文本比较。
  *

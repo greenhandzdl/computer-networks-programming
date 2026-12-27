@@ -1,12 +1,12 @@
 package ui;
 
-import utils.GameRules;
-import utils.GameSnapshot;
-
+import java.awt.Color;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JTextField;
-import java.awt.Color;
+import utils.game.GameRules;
+import utils.game.Texts;
+import utils.protocol.GameSnapshot;
 
 /**
  * 客户端的“屏幕”：所有界面刷新都走这里，网络状态机只管往里塞数据。
@@ -122,7 +122,7 @@ public final class ClientView {
                     return "💀 你已被淘汰，观战中…";
                 }
                 if (myName != null && myName.equals(s.getCurrentPlayer())) {
-                    return utils.Texts.bannerTurn(rules);
+                    return Texts.bannerTurn(rules);
                 }
                 return "⏳ 等待 " + s.getCurrentPlayer() + " 猜测…";
             default: // OVER

@@ -1,14 +1,3 @@
-import ui.EventLogPane;
-import ui.PlayerListPanel;
-import ui.RangeDisplay;
-import ui.StatusPill;
-import utils.ClientTransport;
-import utils.GameMessage;
-import utils.GameSnapshot;
-import utils.Translate;
-
-import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 import java.awt.Color;
 import java.awt.GraphicsEnvironment;
 import java.io.BufferedInputStream;
@@ -32,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -39,13 +29,25 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import ui.EventLogPane;
+import ui.PlayerListPanel;
+import ui.RangeDisplay;
+import ui.StatusPill;
+import utils.game.GameEngine;
+import utils.net.ClientTransport;
+import utils.net.Translate;
+import utils.protocol.GameMessage;
+import utils.protocol.GameSnapshot;
+import utils.room.GameRoom;
+import utils.room.RoomManager;
 
 /**
  * 实验五：混沌测试（命令行运行，无需 JUnit，也不依赖图形界面）。

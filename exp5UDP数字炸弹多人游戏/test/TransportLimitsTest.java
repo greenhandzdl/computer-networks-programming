@@ -1,9 +1,8 @@
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import utils.TransportLimits;
-
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import utils.net.TransportLimits;
 
 /**
  * 传输层大小上限的边界：两种传输的规则不一样，这里把边界值钉死。

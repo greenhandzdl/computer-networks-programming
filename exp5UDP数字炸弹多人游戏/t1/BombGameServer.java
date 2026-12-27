@@ -1,17 +1,18 @@
-import utils.GameRules;
-import utils.RoomInfo;
-import utils.RoomManager;
-import utils.ServerEvents;
-import utils.ServerTransport;
-
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import utils.game.GameRules;
+import utils.net.ServerTransport;
+import utils.protocol.GameSnapshot;
+import utils.protocol.RoomInfo;
+import utils.room.GameRoom;
+import utils.room.RoomManager;
+import utils.room.ServerEvents;
 
 /**
  * 实验五：数字炸弹服务器。
  *
- * 本类只是“外壳”：把 utils.RoomManager（房间与多局）与
+ * 本类只是“外壳”：把 utils.room.RoomManager（房间与多局）与
  * configure 选出的传输层（UDP / TCP）拼起来，所以换传输、
  * 改房间生命周期、改加房间/退出/开局/猜测逻辑都不用动这里。
  *
@@ -101,7 +102,7 @@ public class BombGameServer {
     /** 在线玩家名（跨所有房间去重） */
     public Collection<String> getPlayerNames() {
         java.util.Set<String> s = new java.util.LinkedHashSet<>();
-        for (utils.GameRoom r : rooms.rooms()) {
+        for (utils.room.GameRoom r : rooms.rooms()) {
             s.addAll(r.getPlayerNames());
         }
         return new ArrayList<>(s);
@@ -112,9 +113,9 @@ public class BombGameServer {
         public final String id;
         public final String name;
         public final List<String> names;
-        public final utils.GameSnapshot.Phase phase;
+        public final utils.protocol.GameSnapshot.Phase phase;
 
-        public RoomView(String id, String name, List<String> names, utils.GameSnapshot.Phase phase) {
+        public RoomView(String id, String name, List<String> names, utils.protocol.GameSnapshot.Phase phase) {
             this.id = id;
             this.name = name;
             this.names = names;
@@ -124,7 +125,7 @@ public class BombGameServer {
 
     public List<RoomView> getRoomViews() {
         List<RoomView> out = new ArrayList<>();
-        for (utils.GameRoom r : rooms.rooms()) {
+        for (utils.room.GameRoom r : rooms.rooms()) {
             out.add(new RoomView(r.getId(), r.getName(),
                     new ArrayList<>(r.getPlayerNames()), r.getPhase()));
         }

@@ -1,9 +1,8 @@
 package ui;
 
-import utils.GameSnapshot;
-
-import javax.swing.*;
 import java.awt.*;
+import javax.swing.*;
+import utils.protocol.GameSnapshot;
 
 /**
  * 大号范围显示器（客户端核心视觉组件）：

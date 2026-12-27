@@ -1,23 +1,22 @@
+import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.border.LineBorder;
 import ui.ClientView;
 import ui.EventLogPane;
 import ui.GradientHeader;
 import ui.PlayerListPanel;
-import ui.RoomChooserDialog;
 import ui.RangeDisplay;
+import ui.RoomChooserDialog;
 import ui.RoundedButton;
 import ui.StatusPill;
 import ui.Theme;
-import utils.GameEngine;
-import utils.GameMessage;
-import utils.GameSnapshot;
-import utils.ClientTransport;
-
-import javax.swing.*;
-import javax.swing.border.EmptyBorder;
-import javax.swing.border.LineBorder;
-import java.awt.*;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
+import utils.game.GameEngine;
+import utils.net.ClientTransport;
+import utils.protocol.GameMessage;
+import utils.protocol.GameSnapshot;
 
 /**
  * 实验五：UDP“多人在线数字炸弹”客户端（图形界面）。

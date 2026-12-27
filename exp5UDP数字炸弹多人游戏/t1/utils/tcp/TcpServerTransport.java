@@ -1,10 +1,5 @@
 package utils.tcp;
 
-import utils.Endpoint;
-import utils.GameMessage;
-import utils.ServerTransport;
-import utils.TransportLimits;
-
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
@@ -26,6 +21,11 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import utils.net.Endpoint;
+import utils.net.ServerTransport;
+import utils.net.Translate;
+import utils.net.TransportLimits;
+import utils.protocol.GameMessage;
 
 /**
  * TCP 版服务器传输层：一条长连接对应一个 Endpoint，报文按 4 字节长度前缀分帧。
@@ -258,7 +258,7 @@ public class TcpServerTransport implements ServerTransport {
 
     // ==================== 工具 ====================
 
-    /** 序列化为字节数组（与 utils.Translate 同做法，但每帧独立流头，避免跨帧污染） */
+    /** 序列化为字节数组（与 utils.net.Translate 同做法，但每帧独立流头，避免跨帧污染） */
     private static byte[] toBytes(Object obj) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (ObjectOutputStream oos = new ObjectOutputStream(bos)) {

@@ -1,24 +1,22 @@
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
-import utils.GameEngine;
-import utils.GameMessage;
-import utils.GameRules;
-import utils.GameSnapshot;
-import utils.RoomInfo;
-import utils.Translate;
-
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
-
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import utils.game.GameEngine;
+import utils.game.GameRules;
+import utils.net.Translate;
+import utils.protocol.GameMessage;
+import utils.protocol.GameSnapshot;
+import utils.protocol.RoomInfo;
 
 /**
  * 实验五：报文协议 GameMessage 的序列化往返与畸形输入。

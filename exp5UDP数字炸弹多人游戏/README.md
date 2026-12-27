@@ -70,29 +70,33 @@ exp5UDP数字炸弹多人游戏/
     ├── tests/
     │   ├── GameIntegrationTest.java # 端到端集成测试（UDP / TCP 各 8 场景，40 / 42 断言）
     │   └── GameChaosTest.java       # 弱网 / 恶意报文 / 高负载压测（48 断言）
-    ├── utils/                     # ★ 与传输无关层（package utils）
-    │   ├── GameMessage.java       #   报文协议对象（Serializable + 命令枚举）
-    │   ├── GameSnapshot.java      #   全局状态快照 DTO（含玩家视图、公开范围）
-    │   ├── GameRules.java         #   可调规则：数字范围、最少人数、昵称长度
-    │   ├── GameEngine.java        #   纯游戏逻辑：回合、淘汰、判定、统计（不碰网络/UI）
-    │   ├── GameRoom.java          #   单个房间：猜测/广播/自动开局/掉线清理（对局流程）
-    │   ├── RoomMembers.java       #   房间会话表：成员/心跳/序号去重（纯状态机）
-    │   ├── RoomManager.java       #   多房间：建房/加入/路由/解散/房间列表推送
-    │   ├── RoomInfo.java          #   房间列表条目 DTO（房间号/人数/阶段/倒计时）
-    │   ├── Texts.java             #   面向用户的文案（范围数字取自当前规则）
-    │   ├── Names.java             #   玩家名/房间号规范化（trim，单一来源）
-    │   ├── ClientTransport.java   #   传输层接口（客户端侧）
-    │   ├── ServerTransport.java   #   传输层接口（服务器侧）
-    │   ├── Endpoint.java          #   对端抽象（UDP = 地址，TCP = 连接）
-    │   ├── ServerEvents.java      #   日志/房间列表/房间快照回调
-    │   ├── Translate.java         #   对象序列化（同实验四设计）
-    │   └── TransportLimits.java   #   传输层上限：UDP 数据报 8192 / TCP 帧 8MB
-    ├── utils-udp/                 # UDP 传输实现（package utils.udp）
-    │   ├── UdpServerTransport.java #   单 DatagramSocket + 线程池
-    │   └── UdpClientTransport.java #   ACK/重发/去重/心跳
-    ├── utils-tcp/                 # TCP 传输实现（package utils.tcp）
-    │   ├── TcpServerTransport.java #   ServerSocket + 每连接读线程
-    │   └── TcpClientTransport.java #   长连接 + 长度前缀分帧
+    ├── utils/                     # ★ 分层核心（package utils.*，依赖只向下）
+    │   ├── protocol/              #   ① 协议模型：线上传的数据，谁都能引用，自己不依赖任何人
+    │   │   ├── GameMessage.java   #       报文协议对象（Serializable + 命令枚举）
+    │   │   ├── GameSnapshot.java  #       全局状态快照 DTO（含玩家视图、公开范围）
+    │   │   └── RoomInfo.java      #       房间列表条目 DTO（房间号/人数/阶段/倒计时）
+    │   ├── game/                  #   ② 纯规则：不碰网络、不碰界面 → 只依赖 ①
+    │   │   ├── GameRules.java     #       可调规则：数字范围、最少人数、昵称长度
+    │   │   ├── GameEngine.java    #       回合、淘汰、判定、统计
+    │   │   ├── Texts.java         #       面向用户的文案（范围数字取自当前规则）
+    │   │   └── Names.java         #       玩家名/房间号规范化（trim，单一来源）
+    │   ├── net/                   #   ③ 传输契约：只定义接口与编解码工具 → 只依赖 ①
+    │   │   ├── ClientTransport.java #     客户端传输接口
+    │   │   ├── ServerTransport.java #     服务器传输接口
+    │   │   ├── Endpoint.java      #       对端抽象（UDP = 地址，TCP = 连接）
+    │   │   ├── Translate.java     #       对象序列化（同实验四设计）
+    │   │   └── TransportLimits.java #     传输层上限：UDP 数据报 8192 / TCP 帧 8MB
+    │   ├── udp/                   #   ④ UDP 传输实现（package utils.udp）→ 依赖 ③①
+    │   │   ├── UdpServerTransport.java #  单 DatagramSocket + 线程池
+    │   │   └── UdpClientTransport.java #  ACK/重发/去重/心跳
+    │   ├── tcp/                   #   ④ TCP 传输实现（package utils.tcp）→ 依赖 ③①
+    │   │   ├── TcpServerTransport.java #  ServerSocket + 每连接读线程
+    │   │   └── TcpClientTransport.java #  长连接 + 长度前缀分帧
+    │   └── room/                  #   ⑤ 房间编排：把规则与传输接起来（只有服务端用）→ 依赖 ②③①
+    │       ├── GameRoom.java      #       单个房间：猜测/广播/自动开局/掉线清理（对局流程）
+    │       ├── RoomManager.java   #       多房间：建房/加入/路由/解散/房间列表推送
+    │       ├── RoomMembers.java   #       房间会话表：成员/心跳/序号去重（纯状态机）
+    │       └── ServerEvents.java  #       日志/房间列表/房间快照回调
     └── ui/                        # 界面组件包（两个界面共用）
         ├── Theme.java             #   全局主题：配色/字体/绘制助手
         ├── GradientHeader.java    #   靛蓝→紫罗兰渐变标题栏
@@ -107,31 +111,37 @@ exp5UDP数字炸弹多人游戏/
 
 ## 分层架构：换传输、改规则都不用动逻辑
 
-工程刻意分成三层，依赖单向（界面 → 逻辑 → 传输接口），**具体传输只被 `configure` 认识**：
+工程刻意分成三层，依赖单向（界面 → 逻辑 → 传输接口），**具体传输只被 `configure` 认识**。
+`utils` 内部再按职责分层，依赖只允许从上往下指：
 
 ```
-BombGameClient / BombGameServerGUI      ← 界面层：只调逻辑层
+BombGameClient / BombGameServerGUI            ← 界面层：只调逻辑层
         ↓
-BombGameServer                          ← 外壳：把房间管理器与传输层拼起来
+BombGameServer                                ← 外壳：把房间管理器与传输层拼起来
         ↓
-utils.RoomManager → utils.GameRoom      ← 多房间路由与生命周期 / 单房间对局逻辑
+utils.room.RoomManager → GameRoom             ← ⑤ 房间编排：多房间路由 / 单房间对局流程（仅服务端）
         ↓
-utils.ClientTransport / ServerTransport ← 传输接口：Endpoint 抽象“对端”
+utils.game.GameEngine / GameRules             ← ② 纯规则，不碰网络，可脱离传输单独单测
         ↓
-utils.udp.* / utils.tcp.*               ← 具体实现：唯一被 configure 引用的地方
+utils.protocol.GameMessage / GameSnapshot / RoomInfo   ← ① 协议数据模型（最底层）
+
+utils.net.ClientTransport / ServerTransport   ← ③ 传输契约：Endpoint 抽象“对端”
+        ↑
+utils.udp.* / utils.tcp.*                     ← ④ 具体实现：唯一被 configure 引用的地方
 ```
 
-三个传输相关目录与包名一一对应：
+| 层 | 包（目录） | 依赖 | 内容 |
+|---|---|---|---|
+| ① 协议模型 | `utils.protocol`（`utils/protocol/`） | 无 | 报文、快照、房间列表条目 |
+| ② 纯规则 | `utils.game`（`utils/game/`） | ① | 可调规则、回合引擎、文案、名字规范化 |
+| ③ 传输契约 | `utils.net`（`utils/net/`） | ① | 收发接口、对端抽象、序列化、大小上限 |
+| ④ 传输实现 | `utils.udp` / `utils.tcp`（`utils/udp/`、`utils/tcp/`） | ③① | UDP：ACK/重发/去重/心跳；TCP：长连接 + 长度前缀分帧 |
+| ⑤ 房间编排 | `utils.room`（`utils/room/`） | ②③① | 房间表、单房间流程、会话表、服务器事件回调 |
 
-| 目录 | 包名 | 内容 |
-|---|---|---|
-| `t1/utils/` | `utils` | 协议、规则、引擎、房间、传输接口（与传输无关） |
-| `t1/utils-udp/` | `utils.udp` | UDP 实现：ACK/重发/去重/心跳 |
-| `t1/utils-tcp/` | `utils.tcp` | TCP 实现：长连接 + 长度前缀分帧 |
+> 目录与包名一一对应（`utils/room/GameRoom.java` ↔ `package utils.room`），
+> 依赖方向只有一个：**⑤→②③①，④→③①，②③→①，①不认识任何人**。
+> 改规则只看 `utils.game`，改网络只看 `utils.net` 与 `utils.udp`/`utils.tcp`，查对局流程看 `utils.room`。
 
-> 目录名用连字符而非 `utils/udp/` 子目录，是为了让三套东西**并列**、一眼看清；
-> 代价是目录名与包名不完全一致（Java 的包名不能带连字符，点号又必须变成子目录）。
-> 两者只能保一个，这里保“并列”这个可读性。
 
 ### 切换传输：改一行
 
@@ -169,7 +179,7 @@ public static GameRules RULES = GameRules.standard();   // 默认 1–1000，至
 |---|---|
 | 房间与引擎（开局人数、炸弹范围、昵称长度、有效范围） | 构造 `GameRoom` 时传入的 `GameRules` |
 | 客户端本地校验与横幅文案 | `configure.RULES` |
-| 面向用户的提示语（“数字必须在 1–100 之间”） | `utils.Texts` 按**当前规则**生成 |
+| 面向用户的提示语（“数字必须在 1–100 之间”） | `utils.game.Texts` 按**当前规则**生成 |
 
 （早先客户端把 1–1000 写死在 `doGuess` 里，拒绝提示也写死，改规则后会出现“服务端允许、
 客户端却先拦下”的矛盾；现已统一，并有单元测试守着“只有一个来源”这条性质。）
@@ -186,7 +196,7 @@ public static GameRules RULES = GameRules.standard();   // 默认 1–1000，至
 只有一个房间时，服务器同一时刻只能开一局，第二拨人只能干等。现在服务器**按房间组织对局**：
 
 ```
-utils.RoomManager                 ← 房间表、玩家→房间路由、大厅、定时 tick（一个线程）
+utils.room.RoomManager            ← 房间表、玩家→房间路由、大厅、定时 tick（一个线程）
    ├── GameRoom R0001（3 人，对局中）
    ├── GameRoom R0002（1 人，等人）
    └── lobby（连上但还没进房间的客户端，会收到房间列表推送）
@@ -219,9 +229,9 @@ utils.RoomManager                 ← 房间表、玩家→房间路由、大厅
 
 ### 加/改房间玩法：只改 GameRoom
 
-加入房间、中途离开、超时踢人、开始新局、猜测校验、状态广播全在 `utils.GameRoom`；
-“谁在线、谁心跳过、这个 seq 猜过没有”在 `utils.RoomMembers`（房间只问它，不自己维护三张表）；
-“建几个房间、谁在哪个房间、房间什么时候解散”在 `utils.RoomManager`。
+加入房间、中途离开、超时踢人、开始新局、猜测校验、状态广播全在 `utils.room.GameRoom`；
+“谁在线、谁心跳过、这个 seq 猜过没有”在 `utils.room.RoomMembers`（房间只问它，不自己维护三张表）；
+“建几个房间、谁在哪个房间、房间什么时候解散”在 `utils.room.RoomManager`。
 两者都只通过 `Endpoint` 与传输层打交道，想加“旁观者”“准备状态”“房主踢人”，
 改这两个类即可，两种传输自动都具备——这就是把传输路径从玩法里剥掉的意义。
 
@@ -363,7 +373,7 @@ Java 侧只保留 `decorate()`（动态主题：标题、状态胶囊、字体�
 ![客户端-对局中我的回合](screenshots/client_3_对局中我的回合.png)
 ![服务器-对局进行中](screenshots/server_1_对局进行中.png)
 
-## 协议命令一览（utils.GameMessage）
+## 协议命令一览（utils.protocol.GameMessage）
 
 | 命令 | 方向 | 说明 |
 |------|------|------|
@@ -616,4 +626,4 @@ GameChaosTest（真实网络，48 项断言全部通过，空闲机器约 65 秒
 | 游戏逻辑实现（30） | GameEngine 纯逻辑类：回合制、淘汰、赢家、统计、范围推算、多局；103 项 JUnit + 82 项集成断言 + 48 项混沌/压测断言 |
 | 功能完成结果正确（15） | run.py 一键运行；集成测试验证端到端正确性；界面截图佐证 |
 | 图形界面（25） | IDEA 设计器 .form 绑定（单一布局源，预览即最终效果）；深夜街机主题、渐变标题栏、玩家卡片、范围显示器、彩色日志 |
-| 代码规范性（15） | utils / utils-udp / utils-tcp / ui / tests 分包（包名与目录对应）、中文 Javadoc、线程模型文档、协议表、本文档 |
+| 代码规范性（15） | utils 下 protocol / game / net / udp / tcp / room 分层分包，ui / tests 各司其职（包名与目录一一对应）、中文 Javadoc、线程模型文档、协议表、本文档 |

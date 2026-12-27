@@ -1,15 +1,3 @@
-import ui.EventLogPane;
-import ui.GradientHeader;
-import ui.PlayerListPanel;
-import ui.RoundedButton;
-import ui.StatusPill;
-import ui.Theme;
-import utils.GameSnapshot;
-import utils.RoomInfo;
-
-import javax.swing.*;
-import javax.swing.border.EmptyBorder;
-import javax.swing.border.LineBorder;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -18,6 +6,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.border.LineBorder;
+import ui.EventLogPane;
+import ui.GradientHeader;
+import ui.PlayerListPanel;
+import ui.RoundedButton;
+import ui.StatusPill;
+import ui.Theme;
+import utils.protocol.GameSnapshot;
+import utils.protocol.RoomInfo;
 
 /**
  * 实验五：UDP“多人在线数字炸弹”服务器控制台（图形界面）。

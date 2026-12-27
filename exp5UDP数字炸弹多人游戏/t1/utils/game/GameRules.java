@@ -1,5 +1,7 @@
-package utils;
+package utils.game;
 
+
+import utils.room.GameRoom;
 /**
  * 可调的游戏规则。
  *

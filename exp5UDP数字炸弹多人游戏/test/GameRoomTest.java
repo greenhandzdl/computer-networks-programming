@@ -1,16 +1,15 @@
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import utils.GameMessage;
-import utils.GameRules;
-import utils.GameRoom;
-import utils.GameSnapshot;
-
-import java.util.concurrent.CountDownLatch;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import utils.game.GameRules;
+import utils.protocol.GameMessage;
+import utils.protocol.GameSnapshot;
+import utils.room.GameRoom;
+import utils.room.RoomManager;
 
 /**
  * 房间内部逻辑（GameRoom）：猜测、去重、掉线清理、开局倒计时、规则热切换。

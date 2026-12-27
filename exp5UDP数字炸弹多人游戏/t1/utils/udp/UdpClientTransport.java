@@ -1,10 +1,5 @@
 package utils.udp;
 
-import utils.ClientTransport;
-import utils.GameMessage;
-import utils.Translate;
-import utils.TransportLimits;
-
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -21,6 +16,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import utils.net.ClientTransport;
+import utils.net.Translate;
+import utils.net.TransportLimits;
+import utils.protocol.GameMessage;
 
 /**
  * UDP 客户端传输层：DatagramSocket 收发 + 心跳 + 猜测报文的应用层可靠化。

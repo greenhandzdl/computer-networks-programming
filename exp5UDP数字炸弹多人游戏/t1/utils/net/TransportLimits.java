@@ -1,4 +1,4 @@
-package utils;
+package utils.net;
 
 /**
  * 传输层的大小上限（UDP 与 TCP 的规则不同，集中在一处，避免四个实现各写一份数字）。

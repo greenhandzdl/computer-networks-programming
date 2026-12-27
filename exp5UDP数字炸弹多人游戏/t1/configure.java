@@ -1,6 +1,7 @@
-import utils.ClientTransport;
-import utils.GameRules;
-import utils.ServerTransport;
+import utils.game.GameRules;
+import utils.net.ClientTransport;
+import utils.net.ServerTransport;
+import utils.room.GameRoom;
 
 /**
  * 全局配置：客户端与服务器都只认这里。
@@ -9,7 +10,7 @@ import utils.ServerTransport;
  *     Protocol.UDP → utils.udp.UdpClientTransport / UdpServerTransport
  *     Protocol.TCP → utils.tcp.TcpClientTransport / TcpServerTransport
  *   除此之外没有任何地方直接 new 具体传输类——想加第三种传输，只需实现
- *   utils.ClientTransport / utils.ServerTransport 并在这里加一个分支。
+ *   utils.net.ClientTransport / utils.net.ServerTransport 并在这里加一个分支。
  *
  * ★ 改游戏规则改 RULES（数字范围、最少人数、昵称长度），逻辑层不用动。
  */

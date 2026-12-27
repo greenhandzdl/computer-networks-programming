@@ -1,13 +1,12 @@
 package ui;
 
-import utils.RoomInfo;
-
-import javax.swing.*;
-import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.List;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import utils.protocol.RoomInfo;
 
 /**
  * 房间选择对话框：连上服务器后先看到“有哪些房间”，再决定新建还是加入。

@@ -1,4 +1,4 @@
-package utils;
+package utils.game;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -6,6 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import utils.protocol.GameSnapshot;
+import utils.room.GameRoom;
 
 /**
  * 数字炸弹核心游戏逻辑（纯逻辑类：无网络、无界面依赖，便于单元测试）。

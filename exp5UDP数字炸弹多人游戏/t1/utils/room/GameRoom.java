@@ -1,8 +1,17 @@
-package utils;
+package utils.room;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import utils.game.GameEngine;
+import utils.game.GameRules;
+import utils.game.Names;
+import utils.game.Texts;
+import utils.net.Endpoint;
+import utils.net.ServerTransport;
+import utils.protocol.GameMessage;
+import utils.protocol.GameSnapshot;
+import utils.protocol.RoomInfo;
 
 /**
  * 一个房间：玩家名单、对局引擎、房间内的广播与掉线清理。

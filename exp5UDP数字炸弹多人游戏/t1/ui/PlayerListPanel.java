@@ -1,9 +1,8 @@
 package ui;
 
-import utils.GameSnapshot;
-
-import javax.swing.*;
 import java.awt.*;
+import javax.swing.*;
+import utils.protocol.GameSnapshot;
 
 /**
  * 玩家列表面板（服务器与客户端界面共用）：

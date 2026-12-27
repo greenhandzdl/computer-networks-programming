@@ -1,15 +1,13 @@
+import java.util.Random;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import utils.GameEngine;
-import utils.GameSnapshot;
-
-import java.util.Random;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import utils.game.GameEngine;
+import utils.protocol.GameSnapshot;
 
 /**
  * 实验五：数字炸弹核心逻辑 GameEngine 单元测试（JUnit 5）。

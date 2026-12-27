@@ -1,15 +1,13 @@
+import java.util.Random;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import utils.GameEngine;
-import utils.GameRules;
-import utils.GameSnapshot;
-
-import java.util.Random;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import utils.game.GameEngine;
+import utils.game.GameRules;
+import utils.protocol.GameSnapshot;
 
 /**
  * 实验五：GameEngine 的边界与极端情形。

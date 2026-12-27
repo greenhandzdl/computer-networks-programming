@@ -1,23 +1,21 @@
+import java.util.Random;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import utils.GameEngine;
-import utils.GameMessage;
-import utils.GameRules;
-import utils.GameSnapshot;
-
-import java.util.Random;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import utils.game.GameEngine;
+import utils.game.GameRules;
+import utils.protocol.GameMessage;
+import utils.protocol.GameSnapshot;
 
 /**
  * 实验五：可调规则 GameRules 与“规则如何改变引擎行为”。
  *
- * 玩法规则（数字范围、最少开局人数、昵称长度上限）全部来自 utils.GameRules，
+ * 玩法规则（数字范围、最少开局人数、昵称长度上限）全部来自 utils.game.GameRules，
  * 本测试验证改规则时：构造校验、引擎取值、拒绝逻辑、开局条件都跟着走，
  * 并且默认值没有在各处漂移。
  */

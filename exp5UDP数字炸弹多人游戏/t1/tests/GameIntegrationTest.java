@@ -1,18 +1,18 @@
-import utils.GameEngine;
-import utils.GameMessage;
-import utils.GameSnapshot;
-import utils.ClientTransport;
-import utils.TransportLimits;
-
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import utils.game.GameEngine;
+import utils.net.ClientTransport;
+import utils.net.Translate;
+import utils.net.TransportLimits;
+import utils.protocol.GameMessage;
+import utils.protocol.GameSnapshot;
 
 /**
  * 实验五：集成测试（命令行运行，无需图形界面）。
@@ -545,7 +545,7 @@ public class GameIntegrationTest {
                 check(probeAlive(good), "UDP 垃圾报文之后，服务器仍正常");
 
                 // 半截的合法报文：长度对、内容被截断
-                byte[] full = utils.Translate.toBytes(
+                byte[] full = utils.net.Translate.toBytes(
                         new GameMessage(GameMessage.Command.JOIN, "幽灵", "").setRoom(roomId));
                 byte[] half = java.util.Arrays.copyOf(full, full.length / 2);
                 check(udpSendRaw(port, half), "UDP 半截报文已发出");
@@ -627,7 +627,7 @@ public class GameIntegrationTest {
         try (java.net.Socket s = new java.net.Socket("localhost", port)) {
             s.setSoTimeout(3000);
             GameMessage msg = new GameMessage(GameMessage.Command.ROOM_LIST_REQUEST, "原始连接", "");
-            byte[] payload = utils.Translate.toBytes(msg);
+            byte[] payload = utils.net.Translate.toBytes(msg);
             java.io.DataOutputStream out = new java.io.DataOutputStream(
                     new java.io.BufferedOutputStream(s.getOutputStream()));
             out.writeInt(payload.length);
@@ -642,7 +642,7 @@ public class GameIntegrationTest {
             }
             byte[] back = new byte[len];
             in.readFully(back);
-            Object o = utils.Translate.fromBytes(back);
+            Object o = utils.net.Translate.fromBytes(back);
             return o instanceof GameMessage && ((GameMessage) o).getCommand() == GameMessage.Command.ROOM_LIST;
         }
     }

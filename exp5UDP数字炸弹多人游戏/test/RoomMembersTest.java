@@ -1,16 +1,15 @@
+import java.util.Collection;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import utils.Endpoint;
-import utils.RoomMembers;
-
-import java.util.Collection;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import utils.net.Endpoint;
+import utils.room.GameRoom;
+import utils.room.RoomMembers;
 
 /**
  * 房间会话表的边界：谁在线、心跳、掉线巡检、报文去重。

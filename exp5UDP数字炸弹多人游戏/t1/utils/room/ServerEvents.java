@@ -1,6 +1,8 @@
-package utils;
+package utils.room;
 
 import java.util.List;
+import utils.protocol.GameSnapshot;
+import utils.protocol.RoomInfo;
 
 /**
  * 上层（GUI / 控制台）关心的服务器事件：日志、房间列表、房间状态快照。

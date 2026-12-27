@@ -1,5 +1,7 @@
-package utils;
+package utils.net;
 
+
+import utils.protocol.GameMessage;
 /**
  * 客户端传输层接口：只负责“把报文可靠地送出去 / 把报文交回来”，
  * 不包含任何游戏规则（加入、回合、猜测合法性都由上层决定）。

@@ -1,4 +1,4 @@
-package utils;
+package utils.protocol;
 
 import java.io.Serializable;
 import java.util.ArrayList;
